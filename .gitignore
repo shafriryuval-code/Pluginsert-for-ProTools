@@ -1,0 +1,7 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+Settings/
+CLAUDE.md
+.DS_Store
