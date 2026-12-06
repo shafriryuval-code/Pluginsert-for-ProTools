@@ -1,17 +1,10 @@
 # Pluginsert for Pro Tools
 
-**Your go-to plug-ins and sends, one tap away.**
-
-Select tracks in Pro Tools, tap a pad, and the plug-in or send lands on every selected track, in the
-first free slot or the slot you pick. No digging through insert menus, no repeating it track by track.
-
-Made by a mix engineer for real sessions:
-
-* **Plug-in pads:** pages of your favourite plug-ins, coloured and arranged the way you work.
-* **Send pads:** your aux tracks become pads, so a send is routed in one tap.
-* **New aux in one step:** route the selected tracks to a new stereo aux.
-* **iPad remote:** the same pads on an iPad over Wi-Fi, plus transport, click, tempo, meter and marker pads.
-* **Works where you work:** the Mix or Edit window, and Sidecar on the iPad.
+Pluginsert puts your favourite plug-ins and sends on pads, so you can add them with one tap.
+Select the tracks in Pro Tools, tap a pad, and it's on all of them.
+No more hunting through menus, track after track.
+You can tap the pads on your Mac or on an iPad beside you.
+Made by a mix engineer, to keep you in the music and out of the menus.
 
 ## Download and install
 
