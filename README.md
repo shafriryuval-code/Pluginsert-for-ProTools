@@ -1,6 +1,8 @@
-# Pluginsert
+# Pluginsert for Pro Tools
 
-Insert Pro Tools plug-ins with one tap, from an iPad or from the Mac window.
+Pluginsert puts your favourite plug-ins and sends on pads. Select tracks in Pro Tools, tap a pad, and
+the plug-in or send goes onto all of them. No more scrolling through the insert menu. You can tap the
+pads in the Mac window or on an iPad, which also gets transport buttons, tempo, meter and marker pads.
 
 ## Download and install
 
