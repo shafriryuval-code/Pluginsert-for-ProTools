@@ -20,6 +20,7 @@ enum PTError: LocalizedError {
     case menuItemNotFound(String, available: [String])
     case menuItemDisabled(String)
     case auxFailed(String)
+    case tooSlow
 
     var errorDescription: String? {
         switch self {
@@ -54,6 +55,8 @@ enum PTError: LocalizedError {
         case .menuItemNotFound(let name, let available):
             let list = available.prefix(25).joined(separator: ", ")
             return "Menu item “\(name)” not found. Available here: \(list)\(available.count > 25 ? ", …" : "")"
+        case .tooSlow:
+            return "Pro Tools answered too slowly to read its plug-in menu — stop playback and try again."
         case .auxFailed(let message):
             return message
         case .menuItemDisabled(let name):
@@ -125,6 +128,13 @@ struct ProToolsController {
         return []
     }
 
+    /// macOS ignores a plain activate() from an app that isn't in front itself (e.g. a tap on the
+    /// iPad while another app is in front); setting it through Accessibility works.
+    static func bringToFront(_ running: NSRunningApplication) {
+        AXElement(ref: AXUIElementCreateApplication(running.processIdentifier)).set(kAXFrontmostAttribute, kCFBooleanTrue)
+        running.activate(options: [.activateIgnoringOtherApps])
+    }
+
     private func application() throws -> (NSRunningApplication, AXElement) {
         guard Self.isTrusted else { throw PTError.accessibilityNotGranted }
         guard let running = Self.runningApp else { throw PTError.notRunning }
@@ -174,29 +184,38 @@ struct ProToolsController {
     /// never inside strips or leaf controls.
     private static func findStrips(in window: AXElement, suffixes: [String], stop: (() -> Bool)?) -> [AXElement] {
         var found: [AXElement] = []
+        func isStrip(_ role: String, _ rawTitle: String) -> Bool {
+            guard role == kAXGroupRole else { return false }
+            let title = rawTitle.trimmingCharacters(in: .whitespaces).lowercased()
+            return suffixes.contains { title.hasSuffix($0) } || (title.contains(" - ") && title.hasSuffix(" track"))
+        }
+        // Pro Tools 26 keeps the strips directly under the window: one level is enough.
+        var inner: [AXElement] = []
+        for child in window.children {
+            if let stop, stop() { return found }
+            let info = child.roleAndTitle
+            if isStrip(info.role, info.title) { found.append(child) }
+            else if !leafRoles.contains(info.role) { inner.append(child) }
+        }
+        if !found.isEmpty { return found }
         func walk(_ element: AXElement, depth: Int) {
             for child in element.children {
                 if let stop, stop() { return }
-                let role = child.role
-                if role == kAXGroupRole {
-                    let title = child.title.trimmingCharacters(in: .whitespaces).lowercased()
-                    if suffixes.contains(where: { title.hasSuffix($0) }) || (title.contains(" - ") && title.hasSuffix(" track")) {
-                        found.append(child)
-                        continue
-                    }
-                }
-                if depth < 6 && !leafRoles.contains(role) { walk(child, depth: depth + 1) }
+                let info = child.roleAndTitle
+                if isStrip(info.role, info.title) { found.append(child); continue }
+                if depth < 6 && !leafRoles.contains(info.role) { walk(child, depth: depth + 1) }
             }
         }
-        walk(window, depth: 1)
+        inner.forEach { walk($0, depth: 2) }
         return found
     }
 
     private func strips(in window: AXElement, stop: (() -> Bool)? = nil) -> [Strip] {
         let suffixes = matching.stripTitleSuffixes.map { $0.lowercased() }
         let isStrip: (AXElement) -> Bool = { element in
-            guard element.role == kAXGroupRole else { return false }
-            let title = element.title.trimmingCharacters(in: .whitespaces).lowercased()
+            let info = element.roleAndTitle
+            guard info.role == kAXGroupRole else { return false }
+            let title = info.title.trimmingCharacters(in: .whitespaces).lowercased()
             // Known kinds, plus any "<name> - <something> Track" (e.g. "Aux Input Track").
             return suffixes.contains { title.hasSuffix($0) } || (title.contains(" - ") && title.hasSuffix(" track"))
         }
@@ -218,7 +237,7 @@ struct ProToolsController {
         return groups.compactMap { group in
             let title = group.title.trimmingCharacters(in: .whitespaces)
             guard let dash = title.range(of: " - ", options: .backwards) else { return nil }
-            return Strip(name: String(title[..<dash.lowerBound]), element: group)
+            return Strip(name: title[..<dash.lowerBound].trimmingCharacters(in: .whitespaces), element: group)
         }
     }
 
@@ -228,9 +247,17 @@ struct ProToolsController {
     /// state, so this reads the highlighted rows of the Tracks list (Mix or Edit window).
     func selectedTrackNames() throws -> [String] {
         let (_, app) = try application()
+        // The Track List names the selected tracks by itself: no need to read every strip.
+        let windows = workWindows(app)
+        for window in windows {
+            for table in trackTables(in: window) where table.title == "Track List" {
+                let found = selectedRows(of: table).compactMap(rowTrackName)
+                if !found.isEmpty { return found }
+            }
+        }
         let names = try trackNames() ?? []
         var selected = Set<String>()
-        for window in workWindows(app) {
+        for window in windows {
             for table in trackTables(in: window) {
                 for row in selectedRows(of: table) {
                     let texts = rowTexts(row)
@@ -263,9 +290,22 @@ struct ProToolsController {
     }
 
     private func trackTables(in window: AXElement) -> [AXElement] {
-        window.findAll(maxDepth: 6, descendIntoMatches: false) {
-            $0.role == kAXTableRole || $0.role == kAXOutlineRole
-        }
+        let isTable: (AXElement) -> Bool = { [kAXTableRole, kAXOutlineRole].contains($0.role) }
+        // Directly under the window in Pro Tools 26; a full search reads thousands of elements.
+        let direct = window.children.filter(isTable)
+        return direct.isEmpty ? window.findAll(maxDepth: 6, descendIntoMatches: false, where: isTable) : direct
+    }
+
+    /// The track a Track List row stands for; nil for hidden tracks (they have no strip to work on).
+    private func rowTrackName(_ row: AXElement) -> String? {
+        let texts = row.findAll(maxDepth: 4) { _ in true }.map { e -> String in
+            let t = e.title
+            return (t.isEmpty ? e.valueString : t).trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+        if texts.contains(where: { $0.hasPrefix("Hidden. ") }) { return nil }
+        // "ALBUM - Audio Track" is the full name; "Shown. ALBUM" also works.
+        let full = texts.first { $0.contains(" - ") && $0.hasSuffix("Track") } ?? texts.first { $0.contains(". ") }
+        return full.map(Self.trackName(fromListText:)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private func selectedRows(of table: AXElement) -> [AXElement] {
@@ -303,10 +343,19 @@ struct ProToolsController {
         }
         let path = plugin.pathComponents
         guard !path.isEmpty else { throw PTError.emptyMenuPath }
+        // Older versions remembered blank names; those lead nowhere.
+        let knownPath = knownPath.flatMap { $0.isEmpty || $0.contains("") ? nil : $0 }
+        var mark = Date()
+        var steps: [String] = []
+        func step(_ name: String) {
+            steps.append("\(name) \(String(format: "%.2f", Date().timeIntervalSince(mark)))s")
+            mark = Date()
+        }
+        defer { step("end"); Self.recordTiming("\(plugin.name) → \(track): " + steps.joined(separator: ", ")) }
 
         let (running, app) = try application()
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.5, interval: 0.02) { running.isActive ? true : nil }
             Thread.sleep(forTimeInterval: 0.05)
         }
@@ -346,15 +395,17 @@ struct ProToolsController {
             slot = free
         }
 
+        step("find slot")
         let windowsBefore = app.windows
         let assignment = slot < assignments.count ? assignments[slot] : nil
         let slotIsFree = !isOccupied(slot, selectors: selectors, assignments: assignments)
         let menu = try openMenu(selector: selectors[slot], assignment: slotIsFree ? assignment : nil,
                                 strip: strip, mix: mix, app: app) { menu in
-            path.count == 1 ? !availableRoots(in: menu).isEmpty
+            path.count == 1 ? !availableRoots(in: menu).isEmpty || isPluginList(menu)
                             : bestMatch(path[0], in: menuItems(menu), fuzzy: true) != nil
         }
-        let chain: [AXElement]
+        step("open menu")
+        let chain: [String]
         do {
             chain = kind == .send && path.count == 1
                 ? try chooseSend(path[0], in: menu, app: app)
@@ -363,9 +414,10 @@ struct ProToolsController {
             closeMenus(app)
             throw error
         }
-        let clicked = chain.last?.title ?? ""
+        step("pick plug-in")
+        let clicked = chain.last ?? ""
         // Send menus differ between mono and stereo tracks, so don't remember a path for them.
-        let learned: [String]? = path.count == 1 && kind != .send ? chain.dropFirst().map(\.title) : nil
+        let learned: [String]? = path.count == 1 && kind != .send ? Array(chain.dropFirst()) : nil
         closeMenus(app)
         // Check Pro Tools actually filled the slot.
         if let assignment {
@@ -392,6 +444,17 @@ struct ProToolsController {
     private func buttons(in strip: Strip, keyword: String) -> [AXElement] {
         let key = keyword.lowercased()
         guard !key.isEmpty else { return [] }
+        // They sit in the strip's "Inserts A-E" / "Sends A-E" groups: read only those.
+        var direct: [AXElement] = []
+        for child in strip.element.children {
+            let info = child.roleAndTitle
+            guard info.role == kAXGroupRole, info.title.lowercased().hasPrefix(kind == .send ? "sends" : "inserts") else { continue }
+            direct += child.children.filter {
+                let b = $0.roleAndTitle
+                return b.role == kAXButtonRole && b.title.lowercased().contains(key)
+            }
+        }
+        if !direct.isEmpty { return direct }
         return strip.element.findAll(maxDepth: 6) { element in
             element.role == kAXButtonRole
                 && (element.title.lowercased().contains(key) || element.axDescription.lowercased().contains(key))
@@ -446,6 +509,9 @@ struct ProToolsController {
         func check(_ menu: AXElement) -> AXElement? {
             if isUseful(menu) { return menu }
             wrongMenu = menuItems(menu).map(\.title)
+            ConfigStore.saveDiagnosticQuietly("\(Date()) \(strip.name)\n"
+                + titledItems(menu).map { "\($0.title)  enabled=\($0.element.isEnabled)" }.joined(separator: "\n"),
+                name: "pluginsert-wrong-menu.txt")
             closeMenus(app)
             Thread.sleep(forTimeInterval: 0.15)
             return nil
@@ -494,7 +560,9 @@ struct ProToolsController {
     private func isMenuContainer(_ element: AXElement) -> Bool {
         if element.role == kAXMenuRole { return true }
         guard element.role == kAXWindowRole, element.subrole == "AXDialog" else { return false }
-        return element.children.contains { $0.role == kAXMenuItemRole }
+        guard element.children.contains(where: { $0.role == kAXMenuItemRole }) else { return false }
+        Self.menusAreDialogs = true
+        return true
     }
 
     private func newMenu(_ app: AXElement, before: [AXElement]) -> AXElement? {
@@ -504,11 +572,20 @@ struct ProToolsController {
         return findOpenMenu(app)
     }
 
+    /// Set once a Pro Tools 26 style menu (a dialog window) has been seen.
+    private static var menusAreDialogs = false
+
     private func findOpenMenu(_ app: AXElement) -> AXElement? {
-        for child in app.children where child.role != kAXMenuBarRole {
-            if child.role == kAXMenuRole { return child }
-            let title = child.title
-            if title.isEmpty && isMenuContainer(child) { return child }
+        var others: [(AXElement, String)] = []
+        for child in app.children {
+            let info = child.roleAndTitle
+            if info.role == kAXMenuBarRole { continue }
+            if info.role == kAXMenuRole { return child }
+            if info.title.isEmpty && isMenuContainer(child) { return child }
+            others.append((child, info.title))
+        }
+        // Searching inside every open plug-in window is slow, and never needed when menus are dialogs.
+        for (child, title) in Self.menusAreDialogs ? [] : others {
             let isMainWindow = title.hasPrefix(matching.mixWindowPrefix) || title.hasPrefix("Edit:")
             if isMainWindow {
                 if let menu = child.children.first(where: { $0.role == kAXMenuRole }) { return menu }
@@ -534,33 +611,37 @@ struct ProToolsController {
         }
     }
 
-    /// Finds the item and clicks it. Returns the title of the menu item that was clicked.
-    /// Finds the item and clicks it. Returns the chain of menu items clicked through.
-    private func choose(_ path: [String], in menu: AXElement, app: AXElement, knownPath: [String]?) throws -> [AXElement] {
+    /// Finds the item and clicks it. Returns the titles of the menu items clicked through.
+    private func choose(_ path: [String], in menu: AXElement, app: AXElement, knownPath: [String]?) throws -> [String] {
         if path.count == 1 {
-            // UAD native first: same plug-in, but the UADx version (falls back to the DSP one).
-            let wantNative = kind == .plugin && preferUADNative && Self.isUAD(path[0])
-            if wantNative {
-                if let knownPath, knownPath.last.map({ tokens($0).contains("uadx") }) == true {
-                    for root in availableRoots(in: menu) {
-                        if let submenu = openSubmenu(root), let chain = follow(knownPath, in: submenu) {
-                            return try pressChain([root] + chain, app: app)
-                        }
-                    }
-                }
-                if let chain = nativeSearch(for: path[0], in: menu) {
-                    return try pressChain(chain, app: app)
-                }
-            }
-            // Fast path: go straight to where this plug-in was found last time.
-            if let knownPath, !knownPath.isEmpty {
+            func go(_ titles: [String]) throws -> [String]? {
                 for root in availableRoots(in: menu) {
-                    if let submenu = openSubmenu(root), let chain = follow(knownPath, in: submenu) {
+                    if let submenu = openSubmenu(root), let chain = follow(titles, in: submenu) {
                         return try pressChain([root] + chain, app: app)
                     }
                 }
+                // The menu opened straight on the plug-in list, without the "plug-in" level.
+                if isPluginList(menu), let chain = follow(titles, in: menu) {
+                    return [""] + (try pressChain(chain, app: app))   // "" = the missing root
+                }
+                return nil
             }
-            return try pressChain(try search(for: path[0], in: menu), app: app)
+            // Straight to where this plug-in was last time.
+            if let knownPath, let done = try go(knownPath) { return done }
+            guard !availableRoots(in: menu).isEmpty || isPluginList(menu) else {
+                throw PTError.menuItemNotFound(rootMenuNames.first ?? "plugin", available: menuItems(menu).map(\.title))
+            }
+            // UAD native first: same plug-in, but the UADx version (falls back to the DSP one).
+            let wantNative = kind == .plugin && preferUADNative && Self.isUAD(path[0])
+            // Otherwise look it up in the saved list of the whole plug-in menu; the menu itself is
+            // only read through when there's no list yet, or the plug-in isn't in it.
+            for fresh in [false, true] {
+                if fresh { try readPluginMenu(menu) }
+                for titles in candidates(for: path[0], native: wantNative) {
+                    if let done = try go(titles) { return done }
+                }
+            }
+            throw PTError.menuItemNotFound(path[0], available: similar(to: path[0]))
         }
         var current = menu
         var chain: [AXElement] = []
@@ -585,7 +666,7 @@ struct ProToolsController {
     /// Finds a send destination. On a stereo track it's a plain item; on a mono track
     /// Pro Tools can show a stereo bus or track as a submenu (the whole path and its
     /// left/right halves), so the item may need opening first.
-    private func chooseSend(_ name: String, in menu: AXElement, app: AXElement) throws -> [AXElement] {
+    private func chooseSend(_ name: String, in menu: AXElement, app: AXElement) throws -> [String] {
         let roots = availableRoots(in: menu)
         guard !roots.isEmpty else {
             throw PTError.menuItemNotFound(rootMenuNames.first ?? "bus", available: menuItems(menu).map(\.title))
@@ -605,7 +686,16 @@ struct ProToolsController {
 
     private func findSend(_ name: String, in menu: AXElement, depth: Int, fuzzy: Bool) -> [AXElement]? {
         let items = menuItems(menu)
-        if let item = bestMatch(name, in: items, fuzzy: fuzzy) { return expandSendItem(item, name: name) }
+        // A similar name isn't good enough for a send ("PLATE" once went to a bus called "plate 1"):
+        // the loose pass only lets "Bus 1" find the pair "Bus 1-2".
+        let target = normalized(name)
+        let pair = { (title: String) -> Bool in
+            let t = normalized(title)
+            return t.hasPrefix(target) && t.dropFirst(target.count).range(of: "^ ?- ?[0-9]+$", options: .regularExpression) != nil
+        }
+        if let item = bestMatch(name, in: items, fuzzy: false) ?? (fuzzy ? items.first { pair($0.title) } : nil) {
+            return expandSendItem(item, name: name)
+        }
         guard depth > 0 else { return nil }
         for item in items where hasSubmenu(item) {
             if let submenu = openSubmenu(item), let found = findSend(name, in: submenu, depth: depth - 1, fuzzy: fuzzy) {
@@ -633,7 +723,8 @@ struct ProToolsController {
 
     private var rootMenuNames: [String] {
         if kind == .send {
-            var names = matching.sendRootMenus.map { normalized($0) }
+            // Send pads are made from aux tracks, so a track wins over a bus of the same name.
+            var names = ["track"] + matching.sendRootMenus.map { normalized($0) }.filter { $0 != "track" }
             for extra in ["bus", "track", "output", "interface"] where !names.contains(extra) { names.append(extra) }
             return names
         }
@@ -653,12 +744,25 @@ struct ProToolsController {
         }
     }
 
+    /// True when the menu is the plug-in list itself ("EQ", "Dynamics", … "Pro-Q 3 (mono)"),
+    /// which Pro Tools sometimes shows instead of a menu with a "plug-in" submenu.
+    private func isPluginList(_ menu: AXElement) -> Bool {
+        guard kind == .plugin, availableRoots(in: menu).isEmpty else { return false }
+        let titles = Set(titledItems(menu).map { normalized($0.title) })
+        return titles.intersection(["eq", "dynamics", "reverb", "delay", "modulation", "harmonic", "pitch shift"]).count >= 2
+    }
+
     /// Walks a remembered path (exact names, ignoring the mono/stereo suffix).
     private func follow(_ titles: [String], in menu: AXElement) -> [AXElement]? {
         var current = menu
         var chain: [AXElement] = []
         for (i, title) in titles.enumerated() {
-            guard let item = bestMatch(title, in: menuItems(current), fuzzy: false) else { return nil }
+            let items = titledItems(current)
+            let raw = title.trimmingCharacters(in: .whitespaces).lowercased()
+            let target = normalized(title)
+            guard !target.isEmpty,
+                  let item = (items.first { $0.title.trimmingCharacters(in: .whitespaces).lowercased() == raw }
+                              ?? items.first { normalized($0.title) == target })?.element else { return nil }
             chain.append(item)
             if i == titles.count - 1 { return item.isEnabled ? chain : nil }
             guard let submenu = openSubmenu(item) else { return nil }
@@ -667,55 +771,98 @@ struct ProToolsController {
         return nil
     }
 
-    private func search(for name: String, in menu: AXElement) throws -> [AXElement] {
-        let topItems = menuItems(menu)
-        let roots = availableRoots(in: menu)
-        guard !roots.isEmpty else {
-            throw PTError.menuItemNotFound(rootMenuNames.first ?? "plugin", available: topItems.map(\.title))
-        }
-        for fuzzy in [false, true] {
-            for root in roots {
-                guard let submenu = openSubmenu(root) else { continue }
-                if let chain = search(name, in: submenu, depth: matching.searchDepth, fuzzy: fuzzy) {
-                    return [root] + chain
+    // MARK: The saved plug-in list
+
+    /// Every plug-in in Pro Tools' insert menu, as the titles leading to it (without the root menu).
+    /// Kept on this Mac only: the two Macs have different plug-ins. Only touched on the worker queue.
+    private static var pluginMenu: [[String]] = {
+        guard let data = try? Data(contentsOf: pluginMenuURL) else { return [] }
+        return (try? JSONDecoder().decode([[String]].self, from: data)) ?? []
+    }()
+    private static var pluginMenuURL: URL { ConfigStore.directory.appendingPathComponent("plugin-menu.json") }
+
+    /// Shows a message in the app's log while a job runs.
+    static var note: ((String) -> Void)?
+
+    private static var timings: [String] = []
+    static func recordTiming(_ line: String) {
+        timings = Array((timings + ["\(Date()) \(line)"]).suffix(60))
+        ConfigStore.saveDiagnosticQuietly(timings.joined(separator: "\n"), name: "pluginsert-insert-times.txt")
+    }
+
+    /// Reads the whole plug-in menu once and saves it.
+    private func readPluginMenu(_ menu: AXElement) throws {
+        Self.note?("Reading Pro Tools' plug-in menu — once, then it's remembered…")
+        let started = Date()
+        var found: [[String]] = []
+        func walk(_ menu: AXElement, path: [String], depth: Int) throws {
+            for item in titledItems(menu) {
+                guard Date().timeIntervalSince(started) < 90 else { throw PTError.tooSlow }
+                if hasSubmenu(item.element) {
+                    if depth > 0, let submenu = openSubmenu(item.element) {
+                        try walk(submenu, path: path + [item.title], depth: depth - 1)
+                    }
+                } else {
+                    found.append(path + [item.title])
                 }
             }
         }
-        // Last pass: word-by-word match, so file-style names such as
-        // "uaudio_ua_1176_rev_a" still find "UAD UA 1176 Rev A (mono)".
-        var best: TokenMatch?
-        var near: [TokenMatch] = []
-        for root in roots {
-            guard let submenu = openSubmenu(root) else { continue }
-            tokenSearch(tokens(name), in: submenu, depth: matching.searchDepth, path: [root], best: &best, near: &near)
-        }
-        if let best { return best.chain }
-        let suggestions = Array(Set(near.sorted { $0.score > $1.score }.prefix(12).map { $0.chain.last?.title ?? "" })).prefix(6)
-        throw PTError.menuItemNotFound(name, available: suggestions.isEmpty ? ["(nothing similar)"] : Array(suggestions))
-    }
-
-    /// Finds the UADx (native) version of a UAD plug-in: same words, "UADx" instead of "UAD UA".
-    private func nativeSearch(for name: String, in menu: AXElement) -> [AXElement]? {
-        let core = tokens(name).filter { !["uad", "ua", "uadx", "uaudio"].contains($0) }
-        guard !core.isEmpty else { return nil }
-        let target = ["uadx"] + core
-        var best: TokenMatch?
-        var near: [TokenMatch] = []
         for root in availableRoots(in: menu) {
-            guard let submenu = openSubmenu(root) else { continue }
-            tokenSearch(target, in: submenu, depth: matching.searchDepth, path: [root], best: &best, near: &near)
+            if let submenu = openSubmenu(root) { try walk(submenu, path: [], depth: matching.searchDepth) }
         }
-        // Only accept an item that really is a UADx plug-in.
-        if let best, let last = best.chain.last, tokens(last.title).contains("uadx") { return best.chain }
-        let natives = near.filter { $0.chain.last.map { tokens($0.title).contains("uadx") } ?? false }
-            .sorted { $0.score > $1.score }
-        if let top = natives.first, top.score >= 0.75, top.chain.last?.isEnabled == true { return top.chain }
-        return nil
+        if isPluginList(menu) { try walk(menu, path: [], depth: matching.searchDepth) }
+        // Mono and stereo tracks list different plug-ins, so add to what's known.
+        var seen = Set<String>()
+        Self.pluginMenu = (found + Self.pluginMenu).filter { seen.insert($0.map(normalized).joined(separator: "\u{1}")).inserted }
+        if let data = try? JSONEncoder().encode(Self.pluginMenu) { try? data.write(to: Self.pluginMenuURL, options: .atomic) }
+        Self.recordTiming("read plug-in menu: \(found.count) items in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
     }
 
-    private struct TokenMatch {
-        let score: Double
-        let chain: [AXElement]
+    /// Where `name` may be in the plug-in menu, best first: the UADx version if wanted, then the
+    /// exact name, a name starting with it, and a word-by-word match ("uaudio_ua_1176_rev_a"
+    /// finds "UAD UA 1176 Rev A (mono)").
+    private func candidates(for name: String, native: Bool) -> [[String]] {
+        let all = Self.pluginMenu.compactMap { path in path.last.map { (path: path, title: normalized($0), words: tokens($0)) } }
+        var result: [[String]] = []
+        func score(_ target: [String], _ words: [String]) -> (hits: Int, score: Double) {
+            guard !target.isEmpty, !words.isEmpty else { return (0, 0) }
+            let hits = target.filter(Set(words).contains).count
+            // "Pro-L 2" is not "Pro-C 2", "Rev A" is not "Rev E": a short word must never be the one missing.
+            if target.contains(where: { $0.count <= 2 && $0 != "ua" && !words.contains($0) }) { return (0, 0) }
+            return (hits, Double(hits) / Double(target.count) * 0.8 + Double(hits) / Double(words.count) * 0.2)
+        }
+        /// Every word must match, allowing one miss in names of four words or more.
+        func ranked(_ target: [String], _ allowed: ([String], Int, Double) -> Bool) -> [[String]] {
+            all.map { ($0.path, $0.words, score(target, $0.words)) }
+                .filter { allowed($0.1, $0.2.hits, $0.2.score) }
+                .enumerated().sorted { ($0.element.2.score, -$0.offset) > ($1.element.2.score, -$1.offset) }
+                .prefix(4).map(\.element.0)
+        }
+        if native {
+            let core = tokens(name).filter { !["uad", "ua", "uadx", "uaudio"].contains($0) }
+            let target = ["uadx"] + core
+            let needed = target.count >= 4 ? target.count - 1 : target.count
+            if !core.isEmpty {
+                result += ranked(target) { words, hits, score in words.contains("uadx") && (hits >= needed || score >= 0.75) }
+            }
+        }
+        let target = normalized(name)
+        result += all.filter { $0.title == target }.prefix(3).map(\.path)
+        result += all.filter { $0.title.hasPrefix(target) }.prefix(3).map(\.path)
+        let words = tokens(name)
+        let needed = words.count >= 4 ? words.count - 1 : words.count
+        result += ranked(words) { _, hits, _ in hits > 0 && hits >= needed }
+        var seen = Set<[String]>()
+        return result.filter { seen.insert($0).inserted }
+    }
+
+    /// Plug-ins sharing words with `name`, for the "not found" message.
+    private func similar(to name: String) -> [String] {
+        let words = Set(tokens(name))
+        let near = Self.pluginMenu.compactMap(\.last).map { ($0, words.intersection(tokens($0)).count) }.filter { $0.1 > 0 }
+        var seen = Set<String>()
+        let titles = near.sorted { $0.1 > $1.1 }.map(\.0).filter { seen.insert($0).inserted }.prefix(6)
+        return titles.isEmpty ? ["(nothing similar)"] : Array(titles)
     }
 
     /// Words of a name, lower-cased, without the (mono)/(stereo) suffix or punctuation.
@@ -726,47 +873,15 @@ struct ProToolsController {
         }
     }
 
-    private func tokenSearch(_ target: [String], in menu: AXElement, depth: Int, path: [AXElement],
-                             best: inout TokenMatch?, near: inout [TokenMatch]) {
-        guard !target.isEmpty else { return }
-        for item in menuItems(menu) {
-            if hasSubmenu(item) {
-                if depth > 0, let submenu = openSubmenu(item) {
-                    tokenSearch(target, in: submenu, depth: depth - 1, path: path + [item], best: &best, near: &near)
-                }
-                continue
-            }
-            let title = tokens(item.title)
-            guard !title.isEmpty else { continue }
-            let titleSet = Set(title)
-            let hits = target.filter { titleSet.contains($0) }.count
-            let coverage = Double(hits) / Double(target.count)
-            let precision = Double(hits) / Double(title.count)
-            let match = TokenMatch(score: coverage * 0.8 + precision * 0.2, chain: path + [item])
-            if hits > 0 { near.append(match) }
-            // Every word must match, allowing one miss in names of four words or more.
-            let needed = target.count >= 4 ? target.count - 1 : target.count
-            if hits >= needed && item.isEnabled && match.score > (best?.score ?? 0) {
-                best = match
-            }
-        }
-    }
-
-    private func search(_ name: String, in menu: AXElement, depth: Int, fuzzy: Bool) -> [AXElement]? {
-        let items = menuItems(menu)
-        if let leaf = bestMatch(name, in: items.filter { !hasSubmenu($0) }, fuzzy: fuzzy) { return [leaf] }
-        guard depth > 0 else { return nil }
-        for item in items where hasSubmenu(item) {
-            if let submenu = openSubmenu(item),
-               let found = search(name, in: submenu, depth: depth - 1, fuzzy: fuzzy) {
-                return [item] + found
-            }
-        }
-        return nil
-    }
-
     private func menuItems(_ menu: AXElement) -> [AXElement] {
-        menu.children.filter { $0.role == kAXMenuItemRole && !$0.title.isEmpty }
+        titledItems(menu).map(\.element)
+    }
+
+    private func titledItems(_ menu: AXElement) -> [(element: AXElement, title: String)] {
+        menu.children.compactMap { child in
+            let info = child.roleAndTitle
+            return info.role == kAXMenuItemRole && !info.title.isEmpty ? (child, info.title) : nil
+        }
     }
 
     private func hasSubmenu(_ item: AXElement) -> Bool {
@@ -789,7 +904,7 @@ struct ProToolsController {
     /// e.g. "EQ3 7-Band (mono)" → "eq3 7-band"; "plug-in" and "plugin" compare equal.
     private func normalized(_ title: String) -> String {
         var t = title.trimmingCharacters(in: .whitespaces).lowercased()
-        if t.hasSuffix(")"), let open = t.range(of: " (", options: .backwards) {
+        if t.hasSuffix(")"), let open = t.range(of: "(", options: .backwards) {
             let inside = t[open.upperBound...]
             if inside.contains("mono") || inside.contains("stereo") || inside.contains("channel") {
                 t = String(t[..<open.lowerBound])
@@ -811,13 +926,15 @@ struct ProToolsController {
 
     /// Clicks the last item of `chain`. If the menu doesn't close, opens each
     /// submenu along the way (as you would with the mouse) and clicks again.
-    private func pressChain(_ chain: [AXElement], app: AXElement) throws -> [AXElement] {
+    /// Returns the titles, read beforehand: once the menu closes they come back blank.
+    private func pressChain(_ chain: [AXElement], app: AXElement) throws -> [String] {
+        let titles = chain.map(\.title)
         guard let leaf = chain.last else { throw PTError.emptyMenuPath }
         guard leaf.isEnabled else { throw PTError.menuItemDisabled(leaf.title) }
         let closed = { () -> Bool? in findOpenMenu(app) == nil ? true : nil }
         leaf.setTimeout(1)
         leaf.press()
-        if poll(timeout: 1.0, interval: 0.02, until: closed) != nil { return chain }
+        if poll(timeout: 1.0, interval: 0.02, until: closed) != nil { return titles }
         for parent in chain.dropLast() {
             parent.setTimeout(0.5)
             parent.press()
@@ -825,7 +942,7 @@ struct ProToolsController {
         }
         leaf.press()
         _ = poll(timeout: 1.0, interval: 0.02, until: closed)
-        return chain
+        return titles
     }
 
     /// Pro Tools opens the new plug-in's window on insert; close it so the next
@@ -911,7 +1028,7 @@ struct ProToolsController {
         }
         // The strips must be visible to read their colour: bring Pro Tools and this window to the front.
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.5, interval: 0.02) { running.isActive ? true : nil }
         }
         window.perform("AXRaise")
@@ -935,7 +1052,7 @@ struct ProToolsController {
     private func readSendDestinations() throws -> [String] {
         let (running, app) = try application()
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.5, interval: 0.02) { running.isActive ? true : nil }
         }
         let windows = workWindows(app)
@@ -974,7 +1091,7 @@ struct ProToolsController {
     /// "Reverb (Stereo)" → "Reverb", keeping the original capitals.
     static func withoutFormat(_ title: String) -> String {
         var t = title.trimmingCharacters(in: .whitespaces)
-        if t.hasSuffix(")"), let open = t.range(of: " (", options: .backwards) {
+        if t.hasSuffix(")"), let open = t.range(of: "(", options: .backwards) {
             let inside = t[open.upperBound...].lowercased()
             if inside.contains("mono") || inside.contains("stereo") || inside.contains("channel") {
                 t = String(t[..<open.lowerBound])
@@ -995,7 +1112,7 @@ struct ProToolsController {
     func probeInsertMenu(track: String) throws -> String {
         let (running, app) = try application()
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             Thread.sleep(forTimeInterval: 0.4)
         }
         let mix = try mixWindow(app)
@@ -1112,11 +1229,7 @@ extension ProToolsController {
     func createStereoAux(named requestedName: String?, routing tracks: [String],
                          notify: @escaping (String) -> Void) throws -> (aux: String, failures: [String]) {
         let (running, app) = try application()
-        if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
-            _ = poll(timeout: 0.8, interval: 0.02) { running.isActive ? true : nil }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
+        try bringForward(running, app)
         guard let window = workWindows(app).first else { throw PTError.mixWindowNotFound }
         let before = Set(strips(in: window).map(\.name))
 
@@ -1171,17 +1284,10 @@ extension ProToolsController {
         let isAux = aux(texts)
         let countIsOne = !texts.contains { Int($0) != nil && $0 != "1" }
 
-        // The name goes in by keyboard, as you'd type it: Tab from the count field to Name.
-        // (Keystrokes are safe; it's driving the dialog through Accessibility that crashed Pro Tools.)
-        if let name = requestedName?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
-            SyntheticInput.key(48)                              // Tab → Name
-            Thread.sleep(forTimeInterval: 0.1)
-            SyntheticInput.key(0, flags: [.maskCommand])        // ⌘A
-            SyntheticInput.type(name)
-            Thread.sleep(forTimeInterval: 0.1)
-        }
+        let wanted = requestedName?.trimmingCharacters(in: .whitespaces) ?? ""
+        let nameIsIn = wanted.isEmpty || enterAuxName(wanted, in: dialog)
 
-        if isStereo && isAux && countIsOne {
+        if isStereo && isAux && countIsOne && nameIsIn {
             SyntheticInput.key(36)   // Return = Create
             guard poll(timeout: 3, interval: 0.05, until: { () -> Bool? in
                 app.windows.contains { $0.isSame(as: dialog) } ? nil : true
@@ -1189,12 +1295,72 @@ extension ProToolsController {
         } else {
             ConfigStore.saveDiagnostic(dialog.dump(maxDepth: 10), name: "pluginsert-new-tracks-dump.txt")
             NSSound.beep()
-            notify("Set the New Tracks window to 1 new Stereo Aux Input and press Create — Pluginsert then routes the selected tracks. Pro Tools remembers it, so next time it's automatic.")
+            notify(nameIsIn
+                ? "Set the New Tracks window to 1 new Stereo Aux Input and press Create — Pluginsert then routes the selected tracks. Pro Tools remembers it, so next time it's automatic."
+                : "Pro Tools didn't take the name “\(wanted)” — type it in the New Tracks window (1 new Stereo Aux Input) and press Create. Pluginsert then routes the selected tracks.")
             guard poll(timeout: 60, interval: 0.2, until: { () -> Bool? in
                 app.windows.contains { $0.isSame(as: dialog) } ? nil : true
             }) != nil else { throw PTError.auxFailed("The New Tracks dialog is still open.") }
         }
-        return try finishAux(before: before, routing: tracks, app: app)
+        let made = try finishAux(before: before, routing: tracks, app: app)
+        if !wanted.isEmpty, made.aux.caseInsensitiveCompare(wanted) != .orderedSame {
+            notify("Pro Tools named the new aux “\(made.aux)” instead of “\(wanted)”.")
+        }
+        return made
+    }
+
+    /// Puts `name` in the New Tracks dialog's name box with keyboard and mouse only, and reads the
+    /// box back to be sure. False when the box is there but didn't take the name. The name is pasted:
+    /// Pro Tools can ignore typed characters, and pasting works with any keyboard language.
+    private func enterAuxName(_ name: String, in dialog: AXElement) -> Bool {
+        let fields = dialog.findAll(maxDepth: 10) { $0.role == kAXTextFieldRole || $0.role == kAXTextAreaRole }
+        let count = fields.first { Int($0.valueString.trimmingCharacters(in: .whitespaces)) != nil }
+        let box = fields.first { f in count.map { !$0.isSame(as: f) } ?? true }
+
+        let board = NSPasteboard.general
+        let saved = (board.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        board.clearContents()
+        board.setString(name, forType: .string)
+        defer {
+            Thread.sleep(forTimeInterval: 0.2)
+            board.clearContents()
+            if !saved.isEmpty { board.writeObjects(saved) }
+        }
+        func selectAll() {
+            Thread.sleep(forTimeInterval: 0.1)
+            SyntheticInput.key(0, flags: [.maskCommand])   // ⌘A
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        func paste() { SyntheticInput.key(9, flags: [.maskCommand]) }   // ⌘V
+        func took() -> Bool {
+            poll(timeout: 0.6, interval: 0.05) { box?.valueString.trimmingCharacters(in: .whitespaces) == name ? true : nil } != nil
+        }
+        SyntheticInput.key(48)   // Tab: count → name
+        selectAll(); paste()
+        guard box != nil else {
+            // The box can't be read: carry on, the new track's name is checked afterwards.
+            ConfigStore.saveDiagnosticQuietly(dialog.dump(maxDepth: 10), name: "pluginsert-new-tracks-dump.txt")
+            Thread.sleep(forTimeInterval: 0.2)
+            return true
+        }
+        var done = took()
+        if !done, let frame = box?.frame, frame.width > 0 {
+            SyntheticInput.click(at: CGPoint(x: frame.midX, y: frame.midY))
+            selectAll(); paste()
+            done = took()
+            if !done {
+                selectAll()
+                SyntheticInput.type(name)
+                done = took()
+            }
+        }
+        // The count must still be 1 (in case a paste landed there).
+        if let count, count.valueString.trimmingCharacters(in: .whitespaces) != "1" { return false }
+        return done
     }
 
     private func finishAux(before: Set<String>, routing tracks: [String], app: AXElement) throws -> (aux: String, failures: [String]) {
@@ -1363,7 +1529,7 @@ extension ProToolsController {
         guard list.indices.contains(index), let frame = list[index].cell.frame,
               let running = Self.runningApp else { return false }
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.8, interval: 0.02) { running.isActive ? true : nil }
         }
         SyntheticInput.click(at: CGPoint(x: frame.midX, y: frame.midY))
@@ -1384,7 +1550,7 @@ extension ProToolsController {
         var existing = memoryWindow()
         if existing == nil {
             if !running.isActive {
-                running.activate(options: [.activateIgnoringOtherApps])
+                Self.bringToFront(running)
                 _ = poll(timeout: 0.8, interval: 0.02) { running.isActive ? true : nil }
             }
             if let item = menuBarItem(app, keywords: ["memory locations"]) { item.press() }
@@ -1441,6 +1607,25 @@ extension ProToolsController {
             }
         }
         return nil
+    }
+
+    enum SessionState: Equatable { case open(String), closed, unknown }
+
+    /// Whether a session is open. "Closed" only when Pro Tools is in front and answers that it has no
+    /// Edit or Mix window (windows on another Space aren't listed, and a busy Pro Tools doesn't answer).
+    func sessionState() -> SessionState {
+        guard Self.runningApp != nil else { return .closed }
+        // Pro Tools' scripting interface knows for sure; the windows are only the fallback.
+        switch ProToolsScripting.session() {
+        case .open(let name): return .open(name)
+        case .closed: return .closed
+        case .unknown: break
+        }
+        guard Self.isTrusted else { return .unknown }
+        if let name = sessionName() { return .open(name) }
+        guard let (running, app) = try? application(), running.isActive,
+              app.value(kAXWindowsAttribute) != nil else { return .unknown }
+        return workWindows(app).isEmpty ? .closed : .unknown
     }
 
     /// The session name from the Edit/Mix window title ("Edit: My Song" → "My Song").
@@ -1763,7 +1948,7 @@ extension ProToolsController {
     private func bringForward(_ running: NSRunningApplication, _ app: AXElement) throws {
         guard !running.isActive else { return }
         app.set(kAXFrontmostAttribute, kCFBooleanTrue)
-        running.activate(options: [.activateIgnoringOtherApps])
+        Self.bringToFront(running)
         guard poll(timeout: 1.5, interval: 0.03, until: { running.isActive ? true : nil }) != nil else {
             throw PTError.auxFailed("Couldn't bring Pro Tools to the front. Click in Pro Tools once and try again.")
         }
@@ -1895,7 +2080,7 @@ extension ProToolsController {
             // macOS often ignores activate() from a background app (e.g. when the iPad sends the
             // command); setting AXFrontmost through Accessibility is honoured.
             app.set(kAXFrontmostAttribute, kCFBooleanTrue)
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             guard poll(timeout: 1.5, interval: 0.03, until: { running.isActive ? true : nil }) != nil else {
                 throw PTError.auxFailed("Couldn't bring Pro Tools to the front, so the \(what) wasn't changed. Click in Pro Tools once and try again.")
             }
@@ -1994,7 +2179,7 @@ extension ProToolsController {
     func toggleClick() throws -> String {
         let (running, app) = try application()
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.8, interval: 0.02) { running.isActive ? true : nil }
         }
         if let bar = app.element(kAXMenuBarAttribute),
@@ -2048,7 +2233,7 @@ extension ProToolsController {
     func fullDiagnostics() throws -> String {
         let (running, app) = try application()
         if !running.isActive {
-            running.activate(options: [.activateIgnoringOtherApps])
+            Self.bringToFront(running)
             _ = poll(timeout: 0.8, interval: 0.02) { running.isActive ? true : nil }
         }
         var out = ["Pluginsert full diagnostics", ""]

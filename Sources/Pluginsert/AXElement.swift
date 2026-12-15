@@ -33,6 +33,15 @@ struct AXElement {
     var axDescription: String { string(kAXDescriptionAttribute) ?? "" }
     var isEnabled: Bool { (value(kAXEnabledAttribute) as? Bool) ?? true }
 
+    /// Role and title in one round trip to Pro Tools instead of two.
+    var roleAndTitle: (role: String, title: String) {
+        var values: CFArray?
+        let names = [kAXRoleAttribute, kAXTitleAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(ref, names, AXCopyMultipleAttributeOptions(rawValue: 0), &values) == .success,
+              let list = values as? [Any], list.count == 2 else { return (role, title) }
+        return (list[0] as? String ?? "", list[1] as? String ?? "")
+    }
+
     var valueString: String {
         switch value(kAXValueAttribute) {
         case let s as String: return s
@@ -222,6 +231,9 @@ enum SyntheticInput {
             let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
             down?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
             up?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            // Without this a ⌘ used just before (⌘A) sticks to the typed letters and they're ignored.
+            down?.flags = []
+            up?.flags = []
             down?.post(tap: .cghidEventTap)
             up?.post(tap: .cghidEventTap)
             usleep(8_000)

@@ -326,7 +326,7 @@ final class AppState: ObservableObject {
         // The full track read is heavy on a busy Pro Tools: every 5th poll (15 s), not every 3 s.
         trackPoll += 1
         if trusted && running && !busy && trackPoll % 5 == 1 { refreshTracks(quiet: true) }
-        if trusted && running { checkSession() }
+        checkSession()
         if !running && !tracks.isEmpty { tracks = [] }
     }
 
@@ -479,7 +479,9 @@ final class AppState: ObservableObject {
         let native = config.preferUADNative && plugin.padKind == .plugin && ProToolsController.isUAD(plugin.menuPath)
         let key = (native ? "native:" : "") + AppConfig.learnKey(plugin)
         let known = config.learnedMenuPaths[key]
+        ProToolsController.note = { [weak self] text in DispatchQueue.main.async { self?.log(.info, text) } }
         worker.async { [weak self] in
+            let started = Date()
             var done: [String] = []
             var failures: [String] = []
             var learned = known
@@ -493,12 +495,13 @@ final class AppState: ObservableObject {
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
+            let took = String(format: "%.1f s", Date().timeIntervalSince(started))
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
                 self.busyPad = nil
                 if let learned, learned != known { self.config.learnedMenuPaths[key] = learned }
-                if !done.isEmpty { self.log(.success, "\(label) done on \(done.joined(separator: ", "))") }
+                if !done.isEmpty { self.log(.success, "\(label) done on \(done.joined(separator: ", ")) (\(took))") }
                 failures.forEach { self.log(.error, $0) }
             }
         }
@@ -556,17 +559,18 @@ final class AppState: ObservableObject {
     }
 
     /// Reads the aux tracks and lets you pick which become send pads. Purple ones are
-    /// pre-ticked when the track colours can be seen (needs Screen Recording, but it's
-    /// optional — without it every aux is ticked and you untick the others).
+    /// pre-ticked (if Pro Tools doesn't give the colours, every aux is ticked).
     func createSendsPage() {
         guard !busy else { return }
         busy = true
-        let useColours = CGPreflightScreenCaptureAccess()
         log(.info, "Reading the aux tracks from Pro Tools…")
         let controller = proTools
         let hueRange = config.matching.sendTrackHueMin...config.matching.sendTrackHueMax
         worker.async { [weak self] in
-            let result = Result { try controller.auxInputs(readColours: useColours) }
+            let colours = ProToolsScripting.auxTracks().map { tracks in
+                Dictionary(tracks.map { ($0.name.trimmingCharacters(in: .whitespaces), $0.hue) }, uniquingKeysWith: { a, _ in a })
+            }
+            let result = Result { try controller.auxInputs(readColours: false) }
             let titles = controller.stripTitles()
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -574,13 +578,12 @@ final class AppState: ObservableObject {
                 self.log(.info, "Pro Tools shows \(titles.count) tracks: " + titles.joined(separator: " | "))
                 switch result {
                 case .success(let auxes) where !auxes.isEmpty:
-                    let coloursSeen = useColours && auxes.contains { !($0.hues ?? []).isEmpty }
                     // One entry per aux *track* (two auxes can share an input, or inputs may read alike).
                     var seen = Set<String>()
                     let unique = auxes.filter { seen.insert($0.track.lowercased()).inserted }
                     let inputCounts = Dictionary(grouping: unique, by: { $0.input.lowercased() }).mapValues(\.count)
                     self.auxChoices = unique.map { aux in
-                        let purple: Bool? = coloursSeen ? (aux.hues ?? []).contains { hueRange.contains($0) } : nil
+                        let purple: Bool? = colours.map { c in (c[aux.track] ?? nil).map(hueRange.contains) ?? false }
                         // If several auxes show the same input, label the pad with the track name instead.
                         let label = (inputCounts[aux.input.lowercased()] ?? 0) > 1 ? aux.track : aux.input
                         return AuxChoice(track: aux.track, input: label, isPurple: purple, include: purple ?? true)
@@ -596,21 +599,119 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// A different Pro Tools session was opened: start its SENDS page empty.
+    /// The session this Mac has open, as last seen.
+    private var openSession: String?
+    private var checkingSession = false
+    private var closedReads = 0
+    private var syncingSends = false
+    private var sendsTick = 0
+    private var colourFailures = 0
+    /// The purple aux tracks Pluginsert put on the SENDS page by itself (nil = not filled yet), so a later
+    /// change adds or removes only those and leaves pads added or removed by hand alone.
+    private var autoSends: [String]? {
+        get { UserDefaults.standard.stringArray(forKey: "autoSends") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoSends") }
+    }
+    /// This Mac filled the SENDS page (the settings are shared with the other Mac, which must not empty it).
+    private static let filledKey = "sendsFilledHere"
+
+    private var existingSendsPage: Int? { config.pages.indices.first { pageName($0).lowercased() == "sends" } }
+
+    /// Opening a session fills its SENDS page with the purple aux tracks; closing it empties the page.
     private func checkSession() {
+        guard !checkingSession else { return }
+        checkingSession = true
         let controller = proTools
         positionQueue.async { [weak self] in
-            guard let name = controller.sessionName() else { return }
+            let state = controller.sessionState()
             DispatchQueue.main.async {
-                guard let self, name != self.config.sendsSession else { return }
-                let first = self.config.sendsSession.isEmpty   // first run of this version: keep the page
-                self.config.sendsSession = name
-                guard !first, let index = self.config.pages.indices.first(where: { self.pageName($0).lowercased() == "sends" }),
-                      self.config.pages[index].contains(where: { $0 != nil }) else { return }
-                self.config.pages[index] = AppConfig.emptyPage
-                self.log(.info, "New session “\(name)” — SENDS page cleared. Press Add Aux Tracks to fill it.")
+                guard let self else { return }
+                self.checkingSession = false
+                switch state {
+                case .unknown: break
+                case .open(let name):
+                    self.closedReads = 0
+                    if name != self.openSession { self.sessionOpened(name) }
+                    self.syncSends()
+                case .closed:
+                    self.closedReads += 1
+                    // Twice in a row, so a window being redrawn doesn't count.
+                    if self.closedReads == 2 { self.sessionClosed() }
+                }
             }
         }
+    }
+
+    private func sessionOpened(_ name: String) {
+        openSession = name
+        UserDefaults.standard.set(true, forKey: Self.filledKey)
+        colourFailures = 0
+        sendsTick = 0
+        // Pluginsert itself was restarted: keep the page as it was.
+        if name == config.sendsSession && autoSends != nil { return }
+        autoSends = nil
+        config.sendsSession = name
+        if let index = existingSendsPage, config.pages[index].contains(where: { $0 != nil }) {
+            config.pages[index] = AppConfig.emptyPage
+        }
+    }
+
+    private func sessionClosed() {
+        openSession = nil
+        autoSends = nil
+        guard UserDefaults.standard.bool(forKey: Self.filledKey) else { return }
+        UserDefaults.standard.set(false, forKey: Self.filledKey)
+        config.sendsSession = ""
+        auxChoices = nil
+        guard let index = existingSendsPage, config.pages[index].contains(where: { $0 != nil }) else { return }
+        config.pages[index] = AppConfig.emptyPage
+        log(.info, "Session closed — SENDS page emptied")
+    }
+
+    /// Keeps the SENDS page in step with the session's purple aux tracks.
+    private func syncSends() {
+        // Every 3 s until filled, then every 12 s (a track can be coloured, renamed or deleted).
+        sendsTick += 1
+        guard !syncingSends, autoSends == nil || sendsTick % 4 == 0 else { return }
+        syncingSends = true
+        let session = openSession
+        let purple = config.matching.sendTrackHueMin...config.matching.sendTrackHueMax
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let auxes = ProToolsScripting.auxTracks()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.syncingSends = false
+                guard self.openSession == session, let session else { return }
+                guard let auxes else {
+                    self.colourFailures += 1
+                    if self.colourFailures == 10 && self.autoSends == nil {
+                        self.log(.warning, "Pro Tools didn't give the track colours — SENDS page not filled")
+                    }
+                    return
+                }
+                let wanted = auxes.filter { $0.hue.map(purple.contains) ?? false }
+                    .map { $0.name.trimmingCharacters(in: .whitespaces) }
+                self.applySends(wanted, session: session)
+            }
+        }
+    }
+
+    private func applySends(_ wanted: [String], session: String) {
+        let before = autoSends
+        guard before != wanted else { return }
+        autoSends = wanted
+        let index = sendsPageIndex()
+        var pads = config.pages[index]
+        let gone = Set(before ?? []).subtracting(wanted)
+        for i in pads.indices where pads[i]?.padKind == .send && gone.contains(pads[i]?.menuPath ?? "") { pads[i] = nil }
+        for name in wanted where !(before ?? []).contains(name) {
+            if pads.contains(where: { $0?.padKind == .send && $0?.menuPath == name }) { continue }
+            guard let free = pads.firstIndex(where: { $0 == nil }) else { break }
+            pads[free] = PluginSlot(name: name, kind: .send, menuPath: name, color: RGB(r: 56, g: 18, b: 80))
+        }
+        config.pages[index] = pads
+        log(.success, wanted.isEmpty ? "No purple aux tracks in “\(session)” — SENDS page is empty"
+            : "SENDS page, purple aux tracks of “\(session)”: " + wanted.joined(separator: ", "))
     }
 
     /// The iPad answered the aux picker: make the page from the ticked tracks (nil = cancel).

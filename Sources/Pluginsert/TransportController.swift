@@ -74,7 +74,7 @@ enum TransportController {
     private static func bringProToolsForward() -> Bool {
         guard let app = ProToolsController.runningApp else { return false }
         if !app.isActive {
-            app.activate(options: [.activateIgnoringOtherApps])
+            ProToolsController.bringToFront(app)
             usleep(150_000)
         }
         return true
