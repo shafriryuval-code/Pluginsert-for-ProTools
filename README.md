@@ -29,8 +29,7 @@ Your pads are saved in `~/Library/Application Support/Pluginsert/config.json`.
   (or the chosen slot) of the selected tracks to that bus. **Tools › Make Sends Page
   from Aux Tracks** reads the aux tracks from the Mix or Edit window and opens a list to
   tick which become send pads, labelled with each aux's input bus. Purple aux tracks are
-  pre-ticked if Pluginsert has Screen Recording permission (optional; without it all are
-  ticked). Sends work on mono and stereo tracks. Running it again
+  pre-ticked. Sends work on mono and stereo tracks. Running it again
   replaces the "SENDS" page. **Tools › Clear All Send Pads…** empties every send
   pad in Pluginsert. Right-click a page tab › **Clear Page…** empties one page. Pro Tools
   is not touched by either.
@@ -55,6 +54,9 @@ Your pads are saved in `~/Library/Application Support/Pluginsert/config.json`.
   with a Set button (puts a tempo/meter change at the start of the session through Pro
   Tools' own dialogs), previous/next marker and a **Markers** menu (read from Pro Tools'
   Memory Locations; ↻ / Reload Markers re-reads them).
+* **Automatic SENDS page:** when a session opens, the SENDS page fills with its **purple** aux
+  tracks; when the session closes, it empties. Colour an aux purple in Pro Tools to make it
+  show up as a send pad.
 * **SENDS page:** **Tools › Add Selected Aux Tracks to SENDS Page** (⇧⌘E) adds the aux
   tracks selected in Pro Tools. **Save SENDS Page to Session Folder…** / **Load SENDS
   Page…** keep a SENDS page with each Pro Tools session.
