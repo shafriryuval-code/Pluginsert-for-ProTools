@@ -2,6 +2,8 @@
 
 Pluginsert lets you add plug-ins and sends to your tracks in Pro Tools using an iPad. It does a lot of other things too. Check it out!
 
+**Using Pluginsert?** I'd love to hear from you: say hi, ask a question or report a problem at [shafriryuval@gmail.com](mailto:shafriryuval@gmail.com?subject=Pluginsert).
+
 ## Download and install
 
 1. Download **Pluginsert-macOS.zip** from the [latest release](../../releases/latest) and unzip it.
