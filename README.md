@@ -6,7 +6,7 @@
 
 **Put plug-ins and sends on your Pro Tools tracks with one click or one tap.**
 
-Select tracks in Pro Tools, press a pad, and the plug-in is on all of them.<br>
+Select a track, press a pad, and the plug-in or send is on the track.<br>
 Use it on your Mac, on an iPad, or both together.
 
 **[Download for Mac](https://github.com/shafriryuval-code/Pluginsert-for-ProTools/releases/latest/download/Pluginsert-macOS.zip)**
