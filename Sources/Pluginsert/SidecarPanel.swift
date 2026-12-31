@@ -197,21 +197,23 @@ struct MarkerPads: View {
     }
 }
 
-/// The current page's pads, as many rows as have plug-ins (up to three).
+/// The pads of the current page or type, as many rows as have plug-ins (up to three).
 struct PanelPads: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
-        let lastUsed = (0..<AppConfig.padsPerPage).last { state.slot(page: state.page, index: $0) != nil } ?? 0
-        let rows = min(3, lastUsed / 8 + 1)
+        let onPage = state.shown == .page
+        let pads: [PluginSlot?] = onPage ? (0..<AppConfig.padsPerPage).map { state.slot(page: state.page, index: $0) } : state.filteredPads
+        let lastUsed = pads.lastIndex { $0 != nil } ?? 0
+        let rows = min(3, lastUsed / AppConfig.columns + 1)
         VStack(spacing: 6) {
             ForEach(0..<rows, id: \.self) { row in
                 HStack(spacing: 6) {
-                    ForEach(0..<8, id: \.self) { col in
-                        let index = row * 8 + col
-                        let plugin = state.slot(page: state.page, index: index)
+                    ForEach(0..<AppConfig.columns, id: \.self) { col in
+                        let index = row * AppConfig.columns + col
+                        let plugin = pads.indices.contains(index) ? pads[index] : nil
                         Button {
-                            if let plugin { state.insert(plugin, padIndex: index) }
+                            if let plugin { state.insert(plugin, padIndex: onPage ? index : nil) }
                         } label: {
                             Text(plugin?.name ?? "")
                                 .font(.system(size: 12, weight: .heavy, design: .rounded))
@@ -222,7 +224,7 @@ struct PanelPads: View {
                                 .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 48)
                                 .background(RoundedRectangle(cornerRadius: 10)
                                     .fill(plugin?.color.color ?? Color.secondary.opacity(0.08)))
-                                .opacity(state.busyPad == index ? 0.5 : 1)
+                                .opacity(plugin.map { state.busyID == QuickFind.id(of: $0) } ?? false ? 0.5 : 1)
                         }
                         .buttonStyle(.plain)
                         .disabled(plugin == nil)

@@ -20,9 +20,20 @@ struct PluginsertApp: App {
         WindowGroup("Pluginsert") {
             ContentView()
                 .environmentObject(state)
-                .frame(minWidth: 820, minHeight: 640)
+                .frame(minWidth: 880, minHeight: 540)
         }
+        .defaultSize(width: 1120, height: 760)
         .commands {
+            // One window is enough: no File › New Pluginsert Window.
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Find Plug-in") { state.bringForward() }
+                    .keyboardShortcut("f", modifiers: .command)
+            }
+            CommandGroup(before: .windowArrangement) {
+                Toggle("Keep on Top", isOn: $state.keepOnTop)
+            }
             CommandMenu("Transport") {
                 Button("Show Transport Panel") { SidecarPanelController.shared.show(state: state) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
@@ -32,29 +43,30 @@ struct PluginsertApp: App {
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Tools") {
-                Button("Refresh Tracks") { state.refreshTracks() }
-                    .keyboardShortcut("r", modifiers: [.command])
                 Button("New Stereo Aux from Selected Tracks") { state.askForAuxName() }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
-                Button("Make Sends Page from Aux Tracks") { state.createSendsPage() }
+                Divider()
+                Button("Save This Page…") { state.savePage(state.page) }.disabled(state.shown != .page)
+                Button("Load Page…") { state.loadPage(into: state.page) }.disabled(state.shown != .page)
+                Button("Clear This Page…") { state.clearPage(state.page) }.disabled(state.shown != .page)
+                Button("Clear All Pages…") { state.clearAllPages() }
+                Button("Edit All Pads…") { state.editingAllPads = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Scan Plug-ins…") { state.scanPlugins() }
+                Divider()
+                Button("Scan Sends…") { state.createSendsPage(showProblems: true) }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                Button("Sends Colour…") { state.choosingSendColour = true }.disabled(state.config.sendsPage == nil)
                 Button("Add Selected Aux Tracks to SENDS Page") { state.addSelectedAuxToSends() }
                 Button("Save SENDS Page to Session Folder…") { state.saveSendsPage() }
                 Button("Load SENDS Page…") { state.loadSendsPage() }
-                Divider()
-                Button("Edit All Pads…") { state.editingAllPads = true }
-                    .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Clear All Send Pads…") { state.clearAllSendPads() }
-                Button("Clear This Page…") { state.clearPage(state.page) }
+                Divider()
                 Toggle("Close Plug-in Window After Insert", isOn: $state.config.closePluginWindow)
                 Toggle("Prefer UAD Native (UADx) Plug-ins", isOn: $state.config.preferUADNative)
                 Divider()
                 Button("Restart Pluginsert") { state.restart() }
-                Button("Reveal Settings File") { state.revealConfig() }
                 Button("Save Diagnostics for Support") { state.saveFullDiagnostics() }
-                Button("Show Diagnostics Folder") { state.revealDiagnostics() }
-                Button("Dump Pro Tools UI Tree") { state.dumpAXTree() }
-                Button("Probe Insert Menu") { state.probeInsertMenu() }
-                Button("Probe Send Menu") { state.probeSendMenu() }
             }
         }
     }

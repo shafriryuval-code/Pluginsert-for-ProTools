@@ -175,7 +175,11 @@ func poll<T>(timeout: TimeInterval, interval: TimeInterval = 0.03, until conditi
 }
 
 enum SyntheticInput {
+    /// Called before the mouse is used, so a Pluginsert window kept on top doesn't catch the click.
+    static var makeWay: ((_ hide: Bool) -> Void)?
+
     static func click(at point: CGPoint) {
+        makeWay?(false)
         let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
         let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
         down?.post(tap: .cghidEventTap)
@@ -185,11 +189,13 @@ enum SyntheticInput {
 
     /// Moves the pointer (Pro Tools' pop-up menus only take a click on an item the pointer hovers).
     static func move(to point: CGPoint) {
+        makeWay?(false)
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
 
     static func doubleClick(at point: CGPoint) {
+        makeWay?(false)
         for clickCount in [1, 2] {
             let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)

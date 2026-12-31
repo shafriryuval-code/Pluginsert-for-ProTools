@@ -28,6 +28,7 @@ enum TrackColour {
     /// Hues (0–360°) of the colour bars found in `rect` (top-left screen coordinates).
     /// Empty when nothing could be captured or no colour bar is visible.
     static func barHues(in rect: CGRect) -> [Double] {
+        SyntheticInput.makeWay?(true)   // read from the screen
         guard rect.width >= 4, rect.height >= 4, let image = capture(rect) else { return [] }
         return analyse(image)
     }

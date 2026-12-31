@@ -14,19 +14,60 @@ struct LogEntry: Identifiable {
 /// only; Pro Tools automation runs on `worker`.
 final class AppState: ObservableObject {
     @Published var config: AppConfig {
-        didSet { ConfigStore.save(config); configDate = ConfigStore.modificationDate() }
+        didSet {
+            if config.pages.count != oldValue.pages.count { addedPage = nil }
+            defer { typesMemo = nil; configRevision += 1 }
+            var synced = config
+            let gone = synced.syncStarred()
+            if synced.pages != config.pages { config = synced }   // doesn't call didSet again
+            typesMemo = nil
+            let shownBefore = showing
+            if let gone, page > gone { page -= 1; showing = shownBefore }
+            if page >= config.pages.count { page = config.pages.count - 1 }
+            saveConfig()
+        }
     }
-    /// When the settings file was last written or read here (to notice edits from the other Mac).
-    private var configDate: Date?
+    /// Shares the settings through Google Drive, in the background.
+    private var drive: DriveSync?
     @Published var tracks: [String] = []
     /// Channels ticked in the Mac sidebar. When empty, inserts go to the tracks selected in Pro Tools.
     @Published var selectedTracks: Set<String> = []
-    @Published var page = 0
+    @Published var page = 0 {
+        didSet { if page != oldValue { showing = .page } }
+    }
     /// Insert slot chosen for the next plug-in only (0 = A … 9 = J); nil = first free slot.
     @Published var pendingSlot: Int? = nil
     @Published var proToolsRunning = false
     @Published var axTrusted = false
     @Published var busyPad: Int? = nil
+
+    // The find field, type buttons, Undo and the Replace question: see AppStateFind.swift.
+    @Published var findText = "" { didSet { if findText != oldValue { findChoice = 0 } } }
+    @Published var findChoice = 0
+    /// The search result being dragged to a pad.
+    @Published var foundDrag: FoundDrag?
+    @Published var choosingSendColour = false
+    /// Goes up to put the cursor in the find field.
+    @Published var focusFind = 0
+    @Published var showing = Showing.page {
+        didSet { if case .type(let type) = showing { lastType = type } }
+    }
+    var lastType: String?
+    /// The pads of each type, worked out again when the pads or the known plug-ins change.
+    var typesMemo: [(type: String, spots: [PadSpot])]?
+    /// Goes up with every change, so the iPad reads its type again.
+    var configRevision = 0
+    @Published var keepOnTop = UserDefaults.standard.bool(forKey: "keepOnTop") {
+        didSet { UserDefaults.standard.set(keepOnTop, forKey: "keepOnTop") }
+    }
+    @Published var replaceQuestion: ReplaceQuestion?
+    @Published var lastInsert: LastInsert?
+    /// The page just added with +, for Undo.
+    @Published var addedPage: AddedPage?
+    /// Goes up with every insert that worked, so the iPad can clear its search field.
+    var insertsDone = 0
+    /// The plug-in being inserted, for the spinner on pads that aren't on a page.
+    @Published var busyID: String?
     /// Address for the iPad, e.g. http://192.168.1.20:8765/?t=abc
     @Published private(set) var remoteURL: String? = nil
     @Published var remoteError: String?
@@ -276,29 +317,68 @@ final class AppState: ObservableObject {
     @Published var auxChoices: [AuxChoice]?
     @Published private(set) var logEntries: [LogEntry] = []
 
-    private(set) var busy = false {
+    var busy = false {
         // A job is starting: any background track read in front of it on the worker gives up.
         didSet { AXElement.jobWaiting.set(busy) }
     }
     private var webRemote: WebRemote?
-    private let worker = DispatchQueue(label: "Pluginsert.ProTools", qos: .userInitiated)
+    let worker = DispatchQueue(label: "Pluginsert.ProTools", qos: .userInitiated)
     private var timer: Timer?
 
-    private var proTools: ProToolsController {
+    var proTools: ProToolsController {
         var controller = ProToolsController(matching: config.matching, closePluginWindow: config.closePluginWindow)
         controller.preferUADNative = config.preferUADNative
         return controller
     }
 
     init() {
-        config = ConfigStore.load()
-        ConfigStore.save(config)   // first run with Google Drive: puts this Mac's settings there
-        configDate = ConfigStore.modificationDate()
+        let opened = ConfigStore.open()
+        config = opened.config
+        startDrive(opened)
         startRemote()
         pollStatus()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.pollStatus() }
         startPositionTimer()
+        refreshKnownPlugins()   // for the find field
+        startFind()
         log(.info, "Settings: \(ConfigStore.url.path)")
+        // New install: offer the installed plug-ins straight away (later: Tools › Scan Plug-ins…).
+        if opened.firstRun { scanPlugins() }
+    }
+
+    // MARK: Settings
+
+    private func startDrive(_ opened: ConfigStore.Opened) {
+        guard let data = ConfigStore.encode(config) else { return }
+        let sync = DriveSync(files: ConfigStore.driveFiles, base: opened.base, current: opened.base ?? Data(),
+                             isValid: ConfigStore.isValid)
+        sync.onUnsent = { ConfigStore.markUnsent($0) }
+        sync.onStuck = { [weak self] stuck in
+            if stuck { self?.log(.warning, "Google Drive isn't answering. Pluginsert keeps working; changes are shared when it answers") }
+            else { self?.log(.info, "Google Drive answers again") }
+        }
+        sync.onRemote = { [weak self] data, lostOurs in
+            guard let self, let fresh = try? JSONDecoder().decode(AppConfig.self, from: data) else { return }
+            self.config = fresh
+            if lostOurs {
+                self.log(.warning, "Settings were changed on the other computer. The last changes made here are kept in Backups")
+            } else {
+                self.log(.info, "Settings updated from Google Drive")
+            }
+        }
+        drive = sync
+        ConfigStore.saveLocal(data)
+        sync.changed(to: data)   // first run with Google Drive: puts these settings there
+        if let note = opened.note { log(.warning, note) }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            sync.flush(2)
+        }
+    }
+
+    private func saveConfig() {
+        guard let drive, let data = ConfigStore.encode(config) else { return }
+        ConfigStore.saveLocal(data)   // first, so a change is never only on its way to Google Drive
+        drive.changed(to: data)
     }
 
     // MARK: Status
@@ -306,17 +386,7 @@ final class AppState: ObservableObject {
     private var trackPoll = 0
 
     private func pollStatus() {
-        // Settings changed on the other Mac (synced by Google Drive): load them.
-        if let date = ConfigStore.modificationDate(), date != configDate {
-            // Only take the new file once it reads cleanly (Drive may still be writing it);
-            // otherwise try again on the next poll.
-            if let fresh = ConfigStore.loadIfValid() {
-                configDate = date
-                config = fresh
-                configDate = ConfigStore.modificationDate()
-                log(.info, "Settings updated from Google Drive")
-            }
-        }
+        drive?.tick()   // settings changed on the other computer
         let trusted = ProToolsController.isTrusted
         let running = ProToolsController.runningApp != nil
         if trusted != axTrusted { axTrusted = trusted }
@@ -385,26 +455,50 @@ final class AppState: ObservableObject {
 
     func setSlot(_ slot: PluginSlot?, page: Int, index: Int) {
         guard config.pages.indices.contains(page), config.pages[page].indices.contains(index) else { return }
-        config.pages[page][index] = slot
+        config.setPad(slot, page: page, index: index)
         // A new or edited pad gets looked up afresh next time.
         if let slot { config.learnedMenuPaths[AppConfig.learnKey(slot)] = nil }
     }
 
     func pageName(_ index: Int) -> String { config.pageName(index) }
 
-    /// Drag-and-drop from the iPad: the pad at `from` swaps places with whatever is at `to`
-    /// (a pad, or an empty spot) on the current page. Saved straight away.
     /// True when the current page is the SENDS page.
     var isSendsPage: Bool { pageName(page).lowercased() == "sends" }
 
+    /// Drag-and-drop on the current page (Mac and iPad): the pad takes the spot, others move right.
     func movePad(from: Int, to: Int) {
-        guard from != to, config.pages.indices.contains(page) else { return }
-        var pads = config.pages[page]
-        guard pads.indices.contains(from), pads.indices.contains(to), pads[from] != nil else { return }
-        pads.swapAt(from, to)
-        config.pages[page] = pads
-        let name = pads[to]?.name ?? "Pad"
-        log(.info, "Moved \(name) to spot \(to + 1)")
+        guard from != to else { return }
+        var updated = config   // changed in one go, so it's saved once
+        guard let spot = updated.movePad(page: page, from: from, to: to), spot != from else { return }
+        config = updated
+        log(.info, "Moved \(slot(page: page, index: spot)?.name ?? "Pad") to spot \(spot + 1)")
+    }
+
+    /// Right-click a pad (Mac) or hold it (iPad) › Pin to Top. `id` makes sure it's still that pad.
+    func togglePin(_ id: UUID) {
+        guard let spot = config.spot(of: id), let pad = slot(page: spot.page, index: spot.index) else { return }
+        // In a type the pinned ones come first by themselves, so an unpinned pad goes back to its old place.
+        if config.isPluginPage(spot.page) { config.pages[spot.page][spot.index]?.pinned = pad.pinned == true ? nil : true }
+        else { config.togglePin(page: spot.page, index: spot.index) }
+        log(.info, pad.pinned == true ? "Unpinned \(pad.name)" : "Pinned \(pad.name) to the top")
+    }
+
+    /// Right-click a pad (Mac) or hold it (iPad) › Star. Starred pads are also on the Starred page.
+    func toggleStar(_ id: UUID) {
+        guard let spot = config.spot(of: id), let pad = slot(page: spot.page, index: spot.index), pad.padKind == .plugin else { return }
+        var updated = config
+        switch updated.toggleStar(pad) {
+        case .full:
+            log(.warning, "The Starred page is full (\(AppConfig.padsPerPage) pads)")
+        case .unstarred:
+            config = updated
+            log(.info, "Removed the star from \(pad.name)")
+        case .starred(let newPage):
+            config = updated
+            let shownBefore = showing
+            if let newPage, newPage <= page { page += 1; showing = shownBefore }   // stay on this page
+            log(.success, "Starred \(pad.name)")
+        }
     }
 
     func renamePage(_ index: Int, to name: String) {
@@ -412,17 +506,21 @@ final class AppState: ObservableObject {
     }
 
     func addPage() {
+        let before = page
         config.pages.append(AppConfig.emptyPage)
         config.setPageName("", at: config.pages.count - 1)
         page = config.pages.count - 1
+        addedPage = AddedPage(index: page, from: before)
     }
 
     func removeCurrentPage() {
         guard config.pages.count > 1 else { return }
         let removed = page
         page = max(0, page - 1)
-        config.pages.remove(at: removed)
-        if config.pageNames.indices.contains(removed) { config.pageNames.remove(at: removed) }
+        var updated = config
+        updated.pages.remove(at: removed)
+        if updated.pageNames.indices.contains(removed) { updated.pageNames.remove(at: removed) }
+        config = updated
     }
 
     /// Tapping a slot arms it for the next plug-in; tapping it again goes back to "first free".
@@ -434,41 +532,63 @@ final class AppState: ObservableObject {
     // MARK: Inserting
 
     /// Inserts on the ticked channels, or on the tracks selected in Pro Tools when none are ticked.
-    func insert(_ plugin: PluginSlot, padIndex: Int?) {
+    /// `asking` (the Mac window): a used slot is only replaced after a yes. The iPad replaces straight away.
+    /// `slot` nil means the slot chosen with the slot buttons, if any.
+    func insert(_ plugin: PluginSlot, padIndex: Int?, slot typedSlot: Int? = nil, asking: Bool = false, fromFind: Bool = false) {
         guard !busy else {
             log(.warning, "Still inserting — wait for the previous plug-in to finish")
             return
         }
         // The chosen slot applies to this plug-in only.
-        let slot = pendingSlot
+        let slot = typedSlot ?? pendingSlot
         pendingSlot = nil
+        replaceQuestion = nil
 
         let ticked = tracks.filter(selectedTracks.contains)
-        if !ticked.isEmpty {
+        let ask = asking && plugin.padKind == .plugin
+        if !ticked.isEmpty && !ask {
             run(plugin, on: ticked, slot: slot, padIndex: padIndex)
             return
         }
         busy = true
         busyPad = padIndex
+        busyID = QuickFind.id(of: plugin)
         let controller = proTools
         worker.async { [weak self] in
-            let selected = (try? controller.selectedTrackNames()) ?? []
+            let selected = ticked.isEmpty ? (try? controller.selectedTrackNames()) ?? [] : ticked
+            var used: [ReplaceQuestion.Used] = []
+            if ask, let slot {
+                // A track that can't be read is reported by the insert itself, which never replaces unasked.
+                used = selected.compactMap { track in
+                    guard let name = try? controller.pluginInSlot(slot, onTrack: track) else { return nil }
+                    return .init(track: track, name: name)
+                }
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
                 self.busyPad = nil
+                self.busyID = nil
                 guard !selected.isEmpty else {
                     self.log(.warning, "No tracks selected — select tracks in Pro Tools first")
                     return
                 }
-                self.run(plugin, on: selected, slot: slot, padIndex: padIndex)
+                if let slot, !used.isEmpty {
+                    self.replaceQuestion = ReplaceQuestion(plugin: plugin, padIndex: padIndex, slot: slot, tracks: selected,
+                                                           used: used, fromFind: fromFind)
+                    return
+                }
+                self.run(plugin, on: selected, slot: slot, padIndex: padIndex, agreed: ask ? [] : nil, fromFind: fromFind)
             }
         }
     }
 
-    private func run(_ plugin: PluginSlot, on targets: [String], slot: Int?, padIndex: Int?) {
+    /// `agreed`: what may be replaced (nil: anything).
+    func run(_ plugin: PluginSlot, on targets: [String], slot: Int?, padIndex: Int?,
+             agreed: [ReplaceQuestion.Used]? = nil, fromFind: Bool = false) {
         busy = true
         busyPad = padIndex
+        busyID = QuickFind.id(of: plugin)
         let what = plugin.padKind == .send ? "send" : "insert"
         let slotText = slot.map { "\(what) \(InsertSlot.letter($0))" } ?? "first free \(what)"
         let label = plugin.padKind == .send ? "Send to \(plugin.name)" : plugin.name
@@ -485,11 +605,14 @@ final class AppState: ObservableObject {
             var done: [String] = []
             var failures: [String] = []
             var learned = known
+            var places: [LastInsert.Place] = []
             for track in targets {
                 do {
-                    let result = try controller.insert(plugin, onTrack: track, slot: slot, knownPath: learned)
+                    let result = try controller.insert(plugin, onTrack: track, slot: slot, knownPath: learned,
+                                                       mayReplace: agreed.map { list in .only(list.first { $0.track == track }?.name) } ?? .anything)
                     if let path = result.learnedPath, !path.isEmpty { learned = path }
-                    done.append("\(track) [\(InsertSlot.letter(result.slot))]")
+                    done.append("\(track) [\(InsertSlot.letter(result.slot))]" + (result.replaced.map { " (replaced \($0))" } ?? ""))
+                    places.append(.init(track: track, slot: result.slot, contents: result.contents ?? ""))
                 } catch {
                     failures.append("\(track): \(error.localizedDescription)")
                 }
@@ -500,6 +623,16 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.busy = false
                 self.busyPad = nil
+                self.busyID = nil
+                if !places.isEmpty, plugin.padKind == .plugin {
+                    self.addedPage = nil   // Undo is for the last thing done
+                    let known = places.filter { !$0.contents.isEmpty }
+                    self.lastInsert = known.isEmpty ? nil : LastInsert(name: plugin.name, places: known)
+                }
+                if !done.isEmpty {
+                    self.insertsDone += 1
+                    if fromFind { self.findText = "" }
+                }
                 if let learned, learned != known { self.config.learnedMenuPaths[key] = learned }
                 if !done.isEmpty { self.log(.success, "\(label) done on \(done.joined(separator: ", ")) (\(took))") }
                 failures.forEach { self.log(.error, $0) }
@@ -507,7 +640,90 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: Pads for every installed plug-in
+
+    @Published private(set) var scanning = false
+
+    /// Plug-ins offered in the scan window (nil = closed).
+    @Published var scanChoices: [PluginScanner.Found]?
+    /// Those used in the last months (`PluginScanner.key`), for the window's Most Used.
+    private(set) var usedPlugins: Set<String> = []
+    /// Every plug-in, for completing names in the pad editor.
+    @Published private(set) var knownPlugins: [PluginScanner.Found] = [] { didSet { typesMemo = nil; configRevision += 1 } }
+
+    /// Reads the plug-in folder and Pro Tools' logs. Call off the main thread.
+    private static func readPlugins(sessions: Bool) -> (all: [PluginScanner.Found], used: Set<String>) {
+        let found = PluginScanner.scan()
+        guard !found.isEmpty else { return ([], []) }
+        let (used, waves) = UsedPlugins.match(UsedPlugins.allNames(reading: sessions), in: found)
+        return (found + waves, used)
+    }
+
+    /// For the pad editor; without a message, and what was read before can be used meanwhile.
+    func refreshKnownPlugins() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let (all, used) = Self.readPlugins(sessions: false)
+            DispatchQueue.main.async {
+                self?.usedPlugins = used
+                self?.knownPlugins = all
+            }
+        }
+    }
+
+    /// Looks through Pro Tools' plug-in folder and opens the window to tick which get a pad.
+    func scanPlugins() {
+        guard !scanning else { return }
+        scanning = true
+        log(.info, "Scanning the plug-in folder and your sessions…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let (all, used) = Self.readPlugins(sessions: true)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.scanning = false
+                guard !all.isEmpty else {
+                    self.log(.warning, "No plug-ins found in \(PluginScanner.folder.path)")
+                    return
+                }
+                self.usedPlugins = used
+                self.knownPlugins = all
+                self.scanChoices = all
+            }
+        }
+    }
+
+    /// The scan window's Make Pads. Clears all pages first, only now, so Cancel leaves everything as it was.
+    func applyScan(found: [PluginScanner.Found], ticked: Set<String>, layout: ScanLayout, mostUsed: Bool) {
+        var updated = config   // changed in one go, so it's saved once
+        updated.scanLayout = layout
+        updated.scanMostUsed = mostUsed
+        updated.clearForPluginScan()
+        let result = updated.setScannedPads(found: found, ticked: ticked)
+        config = updated
+        page = result.page ?? min(page, config.pages.count - 1)
+        findText = ""
+        showing = .page   // the types, when that page is one of theirs
+        var parts: [String] = []
+        if result.added > 0 { parts.append("made \(result.added)") }
+        if result.removed > 0 { parts.append("removed \(result.removed)") }
+        let text = parts.joined(separator: ", ")
+        if !text.isEmpty { log(.success, "Plug-in pads: \(text)") }
+    }
+
+    /// The pads a plug-in scan clears first: all but the sends page (Starred copies not counted).
+    var scanClears: (all: Int, own: Int) {
+        let pads = config.pages.indices.filter { pageName($0).lowercased() != "sends" }
+            .flatMap { config.pages[$0].compactMap { $0 } }.filter { $0.starOf == nil }
+        return (pads.count, pads.filter { $0.fromScan != true }.count)
+    }
+
     // MARK: Clearing pads
+
+    /// Long press › Delete Pad (Mac and iPad). `id` makes sure it's still the pad that was pressed.
+    func deletePad(_ id: UUID) {
+        guard let spot = config.spot(of: id), let pad = slot(page: spot.page, index: spot.index) else { return }
+        setSlot(nil, page: spot.page, index: spot.index)
+        log(.success, "Deleted pad \(pad.name)")
+    }
 
     /// Empties every send pad in Pluginsert (Pro Tools is not touched), after asking.
     func clearAllSendPads() {
@@ -542,8 +758,118 @@ final class AppState: ObservableObject {
         alert.addButton(withTitle: "Clear Page")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = pageName(index)
         config.pages[index] = AppConfig.emptyPage
-        log(.success, "Cleared \(pageName(index))")
+        log(.success, "Cleared \(name)")
+    }
+
+    /// Empties every page, after asking.
+    func clearAllPages() {
+        let pads = config.pages.joined().compactMap { $0 }.filter { $0.starOf == nil }
+        guard !pads.isEmpty || config.pages.count > 2 else {
+            log(.info, "All pages are already empty")
+            return
+        }
+        let own = pads.filter { $0.fromScan != true }.count
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Clear all pages?"
+        alert.informativeText = "This removes every page and all \(pads.count) pads from Pluginsert"
+            + (own > 0 ? ", including \(own) you made yourself or sends" : "")
+            + ". To keep a page, cancel and use Tools › Save This Page… first. Pro Tools is not affected."
+        alert.addButton(withTitle: "Clear All Pages").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var updated = config   // changed in one go, so it's saved once
+        updated.clearAllPages()
+        page = 0
+        config = updated
+        log(.success, "Cleared all pages (\(pads.count) pads)")
+    }
+
+    // MARK: Saving and loading a page
+
+    /// Saves one page's pads as a file that Load Page can put back.
+    func savePage(_ index: Int) {
+        guard config.pages.indices.contains(index) else { return }
+        let name = pageName(index)
+        let pads = config.pages[index]
+        guard pads.contains(where: { $0 != nil }) else {
+            log(.warning, "\(name) has no pads to save")
+            return
+        }
+        let folder = ConfigStore.pageBackups
+        let ready: Void? = try? Bounded.run(2) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd HHmm"
+        let safeName = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let panel = NSSavePanel()
+        panel.title = "Save Page"
+        panel.message = "Save the pads on “\(name)”. Tools › Load Page… puts them back."
+        if ready != nil { panel.directoryURL = folder }
+        panel.nameFieldStringValue = "\(safeName) - \(day.string(from: Date())).json"
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try PageFile(name: name, pads: pads).encoded()
+            try Bounded.run(5) { try data.write(to: url, options: .atomic) }
+            log(.success, "\(name) saved: \(url.lastPathComponent)")
+        } catch {
+            log(.error, "Couldn't save \(name): \(error.localizedDescription)")
+        }
+    }
+
+    /// Puts a saved page's pads on one page, asking first if that page has pads. The page keeps its name.
+    func loadPage(into index: Int) {
+        guard config.pages.indices.contains(index) else { return }
+        let name = pageName(index)
+        let panel = NSOpenPanel()
+        panel.title = "Load Page"
+        panel.message = "Choose a saved page to put on “\(name)”."
+        let folder = ConfigStore.pageBackups
+        if (try? Bounded.run(2, { FileManager.default.fileExists(atPath: folder.path) })) == true {
+            panel.directoryURL = folder
+        }
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let pads: [PluginSlot?]
+        do {
+            pads = try PageFile.pads(from: Bounded.run(5) { try Data(contentsOf: url) }).map { pad in
+                // From a saved Starred page: these become pads of their own.
+                guard var pad, pad.starOf != nil else { return pad }
+                pad.id = UUID()
+                pad.starOf = nil
+                return pad
+            }
+        } catch let error as Bounded.NoAnswer {
+            log(.error, error.localizedDescription)
+            return
+        } catch {
+            log(.error, "\(url.lastPathComponent) isn't a saved Pluginsert page")
+            return
+        }
+        guard config.pages.indices.contains(index) else { return }
+        let current = config.pages[index].compactMap { $0 }.count
+        if current > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Replace the pads on “\(name)”?"
+            alert.informativeText = "Its \(current) pads are replaced by the ones in “\(url.lastPathComponent)”. Your other pages stay as they are."
+            alert.addButton(withTitle: "Replace")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn, config.pages.indices.contains(index) else { return }
+        }
+        let parts = AppConfig.split(pads)
+        var updated = config   // changed in one go, so it's saved once
+        updated.putPage(parts, at: index)
+        config = updated
+        showPage(index)
+        log(.success, "Loaded \(pads.compactMap { $0 }.count) pads on \(name)" + (parts.count > 1 ? " and \(parts.count - 1) more pages" : ""))
     }
 
     // MARK: Sends page
@@ -560,8 +886,12 @@ final class AppState: ObservableObject {
 
     /// Reads the aux tracks and lets you pick which become send pads. Purple ones are
     /// pre-ticked (if Pro Tools doesn't give the colours, every aux is ticked).
-    func createSendsPage() {
-        guard !busy else { return }
+    /// `showProblems`: also say what's wrong in a window (Tools › Scan Sends…), not only in the log.
+    func createSendsPage(showProblems: Bool = false) {
+        guard !busy else {
+            if showProblems { sendsProblem("Pluginsert is still busy with Pro Tools. Try again in a moment.") }
+            return
+        }
         busy = true
         log(.info, "Reading the aux tracks from Pro Tools…")
         let controller = proTools
@@ -592,11 +922,20 @@ final class AppState: ObservableObject {
                     NSApp.activate(ignoringOtherApps: true)
                 case .success:
                     self.log(.warning, "No aux tracks found in the Mix or Edit window")
+                    if showProblems { self.sendsProblem("No aux tracks were found in Pro Tools' Mix or Edit window.") }
                 case .failure(let error):
                     self.log(.error, error.localizedDescription)
+                    if showProblems { self.sendsProblem(error.localizedDescription) }
                 }
             }
         }
+    }
+
+    private func sendsProblem(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t scan the sends"
+        alert.informativeText = text
+        alert.runModal()
     }
 
     /// The session this Mac has open, as last seen.
@@ -644,6 +983,8 @@ final class AppState: ObservableObject {
 
     private func sessionOpened(_ name: String) {
         openSession = name
+        lastInsert = nil   // Undo belongs to the session it was done in
+        replaceQuestion = nil
         UserDefaults.standard.set(true, forKey: Self.filledKey)
         colourFailures = 0
         sendsTick = 0
@@ -658,6 +999,8 @@ final class AppState: ObservableObject {
 
     private func sessionClosed() {
         openSession = nil
+        lastInsert = nil
+        replaceQuestion = nil
         autoSends = nil
         guard UserDefaults.standard.bool(forKey: Self.filledKey) else { return }
         UserDefaults.standard.set(false, forKey: Self.filledKey)
@@ -706,8 +1049,11 @@ final class AppState: ObservableObject {
         for i in pads.indices where pads[i]?.padKind == .send && gone.contains(pads[i]?.menuPath ?? "") { pads[i] = nil }
         for name in wanted where !(before ?? []).contains(name) {
             if pads.contains(where: { $0?.padKind == .send && $0?.menuPath == name }) { continue }
-            guard let free = pads.firstIndex(where: { $0 == nil }) else { break }
-            pads[free] = PluginSlot(name: name, kind: .send, menuPath: name, color: RGB(r: 56, g: 18, b: 80))
+            guard let free = pads.firstIndex(where: { $0 == nil }) else {
+                log(.warning, "SENDS page is full (\(AppConfig.padsPerPage) pads) — not all purple aux tracks are on it")
+                break
+            }
+            pads[free] = PluginSlot(name: name, kind: .send, menuPath: name, color: config.sendColour)
         }
         config.pages[index] = pads
         log(.success, wanted.isEmpty ? "No purple aux tracks in “\(session)” — SENDS page is empty"
@@ -733,20 +1079,19 @@ final class AppState: ObservableObject {
         // Each pad is labelled with the aux track's name (user asked 2026-11-17) and sends by the aux track's own name
         // (that's how the send menu lists it reliably).
         var newPage = AppConfig.emptyPage
-        let padColour = RGB(r: 56, g: 18, b: 80)
+        let padColour = config.sendColour
         for (i, aux) in picked.prefix(AppConfig.padsPerPage).enumerated() {
             newPage[i] = PluginSlot(name: aux.track, kind: .send, menuPath: aux.track, color: padColour)
         }
-        // Replace an existing SENDS page rather than adding another.
-        if let existing = config.pages.indices.first(where: { pageName($0).lowercased() == "sends" }) {
-            config.pages[existing] = newPage
-            config.setPageName("SENDS", at: existing)
-            page = existing
-        } else {
-            config.pages.append(newPage)
-            config.setPageName("SENDS", at: config.pages.count - 1)
-            page = config.pages.count - 1
-        }
+        if picked.count > AppConfig.padsPerPage { log(.warning, "Only the first \(AppConfig.padsPerPage) sends fit on the SENDS page") }
+        var updated = config   // changed in one go, so it's saved once
+        updated.clearForSendsScan()
+        let index = updated.pages.indices.first { updated.pageName($0).lowercased() == "sends" } ?? updated.pages.count
+        if index == updated.pages.count { updated.insertPage(named: "SENDS", at: index) }
+        updated.pages[index] = newPage
+        updated.setPageName("SENDS", at: index)
+        config = updated
+        showPage(index)
         log(.success, "SENDS page: " + picked.map { "\($0.track) (\($0.input))" }.joined(separator: ", "))
     }
 
@@ -784,11 +1129,11 @@ final class AppState: ObservableObject {
                             self.log(.warning, "SENDS page is full")
                             break
                         }
-                        page[free] = PluginSlot(name: aux.track, kind: .send, menuPath: aux.track, color: RGB(r: 56, g: 18, b: 80))
+                        page[free] = PluginSlot(name: aux.track, kind: .send, menuPath: aux.track, color: self.config.sendColour)
                         added.append(aux.track)
                     }
                     self.config.pages[index] = page
-                    self.page = index
+                    self.showPage(index)
                     self.log(added.isEmpty ? .info : .success,
                              added.isEmpty ? "Those aux tracks are already on the SENDS page" : "Added to SENDS: " + added.joined(separator: ", "))
                 case .success:
@@ -833,7 +1178,7 @@ final class AppState: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(SendsFile(name: "SENDS", pads: config.pages[index]))
-            try data.write(to: url, options: .atomic)
+            try Bounded.run(5) { try data.write(to: url, options: .atomic) }
             log(.success, "SENDS page saved: \(url.path)")
         } catch {
             log(.error, "Couldn't save the SENDS page: \(error.localizedDescription)")
@@ -850,10 +1195,12 @@ final class AppState: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let file = try JSONDecoder().decode(SendsFile.self, from: Data(contentsOf: url))
+            let file = try JSONDecoder().decode(SendsFile.self, from: Bounded.run(5) { try Data(contentsOf: url) })
             let index = sendsPageIndex()
-            config.pages[index] = AppConfig.normalized(file.pads)
-            page = index
+            let parts = AppConfig.split(file.pads)
+            config.pages[index] = parts[0]
+            showPage(index)
+            if parts.count > 1 { log(.warning, "Only the first \(AppConfig.padsPerPage) sends fit on the SENDS page") }
             log(.success, "SENDS page loaded from \(url.lastPathComponent)")
         } catch {
             log(.error, "That isn't a Pluginsert SENDS page file (\(error.localizedDescription))")
@@ -985,10 +1332,38 @@ final class AppState: ObservableObject {
             break
         case "/pad":
             if let i = Int(query["i"] ?? ""), let plugin = slot(page: page, index: i) {
-                insert(plugin, padIndex: i)
+                insert(plugin, padIndex: i, asking: true)
             }
+        case "/find":
+            // Search or a type on the iPad: its own, the Mac window stays as it is.
+            return (200, "application/json", (try? JSONSerialization.data(withJSONObject: remoteFind(query))) ?? Data("{}".utf8))
+        case "/insertFound":
+            if let pad = remotePad(query["key"] ?? "") { insert(pad, padIndex: nil, slot: Int(query["slot"] ?? ""), asking: true) }
+        case "/undo":
+            // The id: a second tap mustn't undo the next thing.
+            if query["id"] == undoID { undo() }
+        case "/replace":
+            if let question = replaceQuestion, query["id"] == question.id.uuidString { replaceSlot() }
+        case "/keep":
+            if let question = replaceQuestion, query["id"] == question.id.uuidString { keepSlot() }
         case "/movePad":
-            if let from = Int(query["from"] ?? ""), let to = Int(query["to"] ?? "") { movePad(from: from, to: to) }
+            if let from = Int(query["from"] ?? ""), let to = Int(query["to"] ?? "") {
+                if let type = query["type"] { movePad(inType: type, id: UUID(uuidString: query["id"] ?? ""), from: from, to: to) }
+                else { movePad(from: from, to: to) }
+            }
+        case "/dropPad":
+            // A search result dropped on a pad, a type button or a page tab.
+            if let pad = remotePad(query["key"] ?? "") {
+                let to = Int(query["to"] ?? "")
+                if let type = query["type"] { place(pad, on: .type(type), page: 0, at: to) }
+                else if let n = Int(query["page"] ?? "") { place(pad, on: .page, page: n, at: to) }
+            }
+        case "/pinPad":
+            if let id = UUID(uuidString: query["id"] ?? "") { togglePin(id) }
+        case "/starPad":
+            if let id = UUID(uuidString: query["id"] ?? "") { toggleStar(id) }
+        case "/deletePad":
+            if let id = UUID(uuidString: query["id"] ?? "") { deletePad(id) }
         case "/page":
             if let n = Int(query["n"] ?? ""), config.pages.indices.contains(n) { page = n }
         case "/slot":
@@ -1001,8 +1376,6 @@ final class AppState: ObservableObject {
                     DispatchQueue.global(qos: .userInteractive).async { TransportController.send(key) }
                 }
             }
-        case "/addAuxToSends":
-            whenIdle { [weak self] in self?.createSendsPage() }
         case "/auxPicked":
             if query["cancel"] != nil { answerAuxPicker(tracks: nil) }
             else { answerAuxPicker(tracks: Set((query["tracks"] ?? "").components(separatedBy: "\n").filter { !$0.isEmpty })) }
@@ -1049,8 +1422,9 @@ final class AppState: ObservableObject {
         var pads: [Any] = []
         for i in 0..<AppConfig.padsPerPage {
             if let plugin = slot(page: page, index: i) {
-                let entry: [String: Any] = ["name": plugin.name, "color": plugin.color.hex, "light": plugin.color.isLight,
-                                            "send": plugin.padKind == .send]
+                let entry: [String: Any] = ["name": plugin.name, "color": plugin.color.hex, "light": plugin.color.isLight, "id": plugin.id.uuidString,
+                                            "send": plugin.padKind == .send, "pinned": plugin.pinned == true,
+                                            "starred": config.isStarred(plugin)]
                 pads.append(entry)
             } else {
                 pads.append(NSNull())
@@ -1062,6 +1436,9 @@ final class AppState: ObservableObject {
         var state: [String: Any] = [:]
         state["page"] = page
         state["pages"] = pageNames
+        if let sends = config.sendsPage { state["sends"] = ["page": sends, "color": config.sendColour.hex, "edge": config.sendColour.edge.hex, "light": config.sendColour.isLight] as [String: Any] }
+        state["hidden"] = config.pages.indices.filter(config.isPluginPage)
+        state["revision"] = configRevision
         state["pads"] = pads
         state["slotCount"] = AppConfig.insertCount
         state["sendsPage"] = isSendsPage
@@ -1070,7 +1447,14 @@ final class AppState: ObservableObject {
         }
         if let pendingSlot { state["slot"] = pendingSlot } else { state["slot"] = NSNull() }
         if let busyPad { state["busyPad"] = busyPad } else { state["busyPad"] = NSNull() }
-        state["message"] = logEntries.last?.message ?? ""
+        let last = logEntries.last { !$0.message.hasPrefix("Settings: ") }
+        state["message"] = last?.message ?? "Select tracks in Pro Tools, then tap a pad"
+        state["level"] = last.map { "\($0.level)" } ?? "info"
+        state["types"] = padTypes.map { ["name": $0, "color": (PluginType.colours[$0] ?? RGB(r: 82, g: 84, b: 88)).hex] }
+        if let undoText { state["undo"] = ["id": undoID, "text": undoText] }
+        if let q = replaceQuestion { state["question"] = ["id": q.id.uuidString, "text": q.text, "slot": q.slot] as [String: Any] }
+        if let busyID { state["busyKey"] = busyID }
+        state["inserted"] = insertsDone
         state["build"] = Self.launchID   // the iPad page reloads itself when this changes
         state["markers"] = markers.map { ["n": $0.number, "name": $0.name] as [String: Any] }
         if let tempo { state["tempo"] = tempo }
@@ -1139,7 +1523,6 @@ final class AppState: ObservableObject {
     }
 
     func revealConfig() {
-        ConfigStore.save(config)
         NSWorkspace.shared.activateFileViewerSelecting([ConfigStore.url])
     }
 

@@ -147,22 +147,7 @@ final class WebRemote {
 
     /// The Home Screen icon: "P" in the Pluginsert orange on a dark tile, as PNG.
     static let iconPNG: Data = {
-        let size = 180
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
-                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return Data() }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSColor(red: 0.06, green: 0.06, blue: 0.07, alpha: 1).setFill()
-        NSRect(x: 0, y: 0, width: size, height: size).fill()
-        let base = NSFont.systemFont(ofSize: 120, weight: .black)
-        let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 120) } ?? base
-        let text = NSAttributedString(string: "P", attributes: [
-            .font: font, .foregroundColor: NSColor(red: 1, green: 0.69, blue: 0.13, alpha: 1)])
-        let box = text.size()
-        text.draw(at: NSPoint(x: (CGFloat(size) - box.width) / 2, y: (CGFloat(size) - box.height) / 2))
-        NSGraphicsContext.restoreGraphicsState()
-        return rep.representation(using: .png, properties: [:]) ?? Data()
+        Logo.png(180, corner: 0)   // the iPad rounds the corners itself
     }()
 
     static func randomToken() -> String {
@@ -182,64 +167,101 @@ final class WebRemote {
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Pluginsert">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="theme-color" content="#0f0f12">
+    <meta name="theme-color" content="#1b1c20">
     <link rel="apple-touch-icon" href="/icon.png">
     <title>Pluginsert</title>
     <style>
-    :root{--bg:#0f0f12;--panel:#1b1b21;--panel2:#24242c;--line:#2e2e38;--text:#f4f4f7;--muted:#8e8e9a;--accent:#ffb020;--accent-ink:#2a1a00;--rec:#ff4d4d;--play:#3ddc84}
+    :root{--bg:#1b1c20;--panel:#292b31;--panel2:#363941;--line:#33363d;--text:#ececee;--muted:#a6aab3;--accent:#2fd9c4;--accent-ink:#04211d;--rec:#ff4d4d;--play:#3ddc84}
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
     html,body{height:100%}
     body{margin:0;background:var(--bg);color:var(--text);
       font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-size:15px;
-      padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 18px max(16px,env(safe-area-inset-left));
-      user-select:none;-webkit-user-select:none;display:flex;flex-direction:column;gap:14px;overflow:hidden}
-    header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-    .logo{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:0}
+      padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(8px,calc(env(safe-area-inset-bottom) - 8px)) max(14px,env(safe-area-inset-left));
+      user-select:none;-webkit-user-select:none;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+    header{display:flex;align-items:center;gap:12px}
+    .logo{display:flex;align-items:center;gap:9px;font-size:22px;letter-spacing:-.02em;margin:0}
+    .logo svg{width:32px;height:32px;padding:4px;border-radius:8px;background:var(--accent);fill:none;stroke:var(--bg);stroke-width:24;stroke-linecap:round}
+    .logo b{font-weight:800}
     .logo span{color:var(--accent)}
-    .tabs{display:flex;gap:6px;flex-wrap:wrap;background:var(--panel);padding:4px;border-radius:14px}
-    .tabs button{background:transparent;color:var(--muted);border:0;border-radius:10px;padding:9px 16px;font:inherit;font-weight:700}
-    .tabs button.on{background:var(--panel2);color:var(--text);box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
-    .tabs button.tr{color:var(--accent)}
-    .tabs button.tr.on{background:var(--accent);color:var(--accent-ink)}
-    #msg{flex:1;min-width:200px;text-align:right;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    /* One line that scrolls sideways; Transport stays in reach at its right end. */
+    .tabs{display:flex;flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+    .tabs::-webkit-scrollbar,#types::-webkit-scrollbar{display:none}
+    .tabs button{flex:none;white-space:nowrap;background:transparent;color:var(--muted);border:0;border-bottom:3px solid transparent;padding:8px 14px 6px;font:inherit;font-weight:700}
+    .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+    /* SENDS: a filled box in its own colour (chosen on the computer). */
+    .tabs button.sends{display:flex;align-items:center;gap:8px;margin-right:6px;padding:7px 17px;border:1.5px solid var(--se);border-radius:10px;font-weight:800;color:var(--text);
+      background:var(--panel);background:color-mix(in srgb,var(--s) 28%,transparent)}
+    .tabs button.sends.on{background:var(--s);color:var(--si)}
+    .tabs button.sends svg{width:15px;height:15px;fill:currentColor}
+    .tabs button.tr{color:var(--accent);background:var(--bg);position:sticky;right:-1px;margin-left:auto;box-shadow:-10px 0 10px var(--bg)}
+    .tabrow{display:flex;flex:none}
+    .find{flex:1;min-width:0;display:flex;align-items:center;position:relative}
+    .find svg{position:absolute;left:12px;width:17px;height:17px;stroke:var(--muted);pointer-events:none}
+    #search{width:100%;height:42px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:17px;padding:0 42px 0 38px;outline:none;
+      -webkit-appearance:none;appearance:none;user-select:text;-webkit-user-select:text}
+    #search::placeholder{color:var(--muted);opacity:1}
+    #search.on{border-color:var(--accent)}
+    #clear{position:absolute;right:0;width:42px;height:42px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:18px;display:none}
+    #types{display:flex;flex:none;gap:7px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+    #types button{flex:none;display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:0;border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:14px;font-weight:600}
+    #types i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+    #types button.on{background:var(--accent);color:var(--accent-ink)}
+    #types button.on i{background:var(--accent-ink)}
+    #status{flex:none;display:flex;align-items:center;gap:10px;min-height:22px;color:var(--muted);font-size:14px;line-height:18px}
+    #msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #msg.warning{color:#ffb021}#msg.error{color:#ff7b72}
+    #status button{display:none;flex:none;height:44px;padding:0 20px;border:0;border-radius:9px;background:var(--panel2);color:var(--text);font:inherit;font-size:16px;font-weight:700}
+    #status.ask{background:#3a2f17;color:var(--text);border-radius:9px;padding:6px 8px 6px 14px;font-size:15px}
+    #status.ask #msg{white-space:normal;color:var(--text)}
+    #status.ask button{display:block}
+    #status #replace{background:var(--accent);color:var(--accent-ink)}
     #padsView{display:flex;gap:14px;align-items:flex-start;flex:1;min-height:0;overflow:auto}
-    #pads{flex:1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
-    .pad{position:relative;aspect-ratio:1.35;min-height:60px;border-radius:16px;border:0;padding:6px;font:inherit;font-weight:800;
-      font-size:clamp(11px,1.55vw,17px);line-height:1.12;overflow-wrap:anywhere;color:#fff;
-      box-shadow:0 1px 0 rgba(255,255,255,.18) inset,0 6px 14px rgba(0,0,0,.35);transition:transform .08s}
-    .pad:active{transform:scale(.95)}
-    .pad.empty{background:var(--panel);box-shadow:none;border:1px dashed var(--line)}
-    .pad.send::before{content:"SEND";position:absolute;top:6px;left:8px;font-size:10px;letter-spacing:.06em;opacity:.75}
+    #pads,#dropPads{flex:1;display:grid;grid-template-columns:repeat(var(--cols,8),minmax(0,1fr));gap:8px;grid-auto-rows:var(--row,80px)}
+    .pad{position:relative;min-height:0;overflow:hidden;border-radius:9px;border:0;padding:4px 8px 4px 15px;font:inherit;font-weight:700;background:var(--panel);
+      display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;
+      font-size:var(--font,16px);line-height:1.12;overflow-wrap:break-word;color:var(--text);transition:transform .08s}
+    .pad::before{content:"";position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--c)}
+    .pad:active{transform:scale(.97);background:var(--panel2)}
+    .pad .name{max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+    .pad small{font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--muted)}
+    .pad.empty{background:transparent;border:1px dashed var(--line)}
+    .pad.empty::before{display:none}
+    .pad .marks{position:absolute;top:5px;right:7px;font-size:12px;line-height:1;color:var(--accent)}
+    .pad.chosen{outline:3px solid var(--accent);outline-offset:-3px}
+    #pads .nothing{grid-column:1/-1;text-align:center;color:var(--muted);font-size:17px;padding:30px}
     .pad.busy{animation:pulse .7s infinite alternate}
     @keyframes pulse{to{opacity:.4}}
     #padsView{transition:transform .2s ease,opacity .2s ease}
     #padsView.swipeL{transform:translateX(-24px);opacity:.6}
     #padsView.swipeR{transform:translateX(24px);opacity:.6}
-    aside{width:clamp(78px,9vw,110px);display:flex;flex-direction:column;gap:8px}
+    aside{width:clamp(56px,6.5vw,80px);display:flex;flex-direction:column;gap:8px}
     aside h2{margin:0 0 2px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:center}
-    .slot{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:12px;padding:11px 0;font:inherit;font-weight:800;font-size:16px}
+    .slot{border:0;background:var(--panel);color:var(--text);border-radius:8px;padding:0;height:clamp(34px,var(--slot,52px),52px);font:inherit;font-weight:800;font-size:16px}
     .slot.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
     footer{color:var(--muted);font-size:13px;text-align:center}
     .pad{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
     .pad.lifted{opacity:.25}
     .pad.dropover{outline:3px solid var(--accent);outline-offset:2px}
-    #pads.dragging .pad.empty{pointer-events:auto}
+    #pads.dragging .pad.empty,#dropPads .pad.empty{pointer-events:auto}
+    /* A search result is dragged: the pads to drop it on. The results stay in the page, they hold the finger's touch. */
+    #dropPads{display:none}
+    #padsView.dropping #dropPads{display:grid}
+    #padsView.dropping #pads{position:absolute;visibility:hidden;pointer-events:none}
+    #types button.dropover,#pages button.dropover{outline:3px solid var(--accent);outline-offset:-3px}
     .ghost{position:fixed;z-index:50;pointer-events:none;transform:scale(1.08);box-shadow:0 14px 30px rgba(0,0,0,.6);opacity:.95}
-    .sendsAdd{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:12px;min-height:64px;border-radius:16px;
-      border:1.5px solid var(--accent);background:rgba(255,176,32,.16);color:var(--text);font:inherit;font-weight:800;font-size:clamp(16px,2vw,22px)}
-    .sendsAdd small{font-size:12px;color:var(--muted);font-weight:700}
-    #auxPick{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center}
-    #auxPick .box{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:20px;width:min(560px,92vw);max-height:84vh;display:flex;flex-direction:column;gap:12px}
-    #auxPick h3{margin:0;font-size:22px}
+    #auxPick,#padDel{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center}
+    #auxPick .box,#padDel .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(560px,92vw);max-height:84vh;display:flex;flex-direction:column;gap:12px}
+    #auxPick h3,#padDel h3{margin:0;font-size:22px}
     #auxList{overflow:auto;display:flex;flex-direction:column;gap:8px}
     #auxList label{display:flex;align-items:center;gap:14px;background:var(--panel2);border-radius:12px;padding:12px 14px;font-weight:700;font-size:17px}
     #auxList input{width:26px;height:26px;accent-color:var(--accent)}
     #auxList small{color:var(--muted);font-weight:600;margin-left:auto}
-    #auxPick .btns{display:flex;gap:10px}
-    #auxPick .btns button{flex:1;height:54px;border-radius:14px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-weight:800;font-size:17px}
-    #auxPick .btns .go{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+    #auxPick .btns,#padDel .btns{display:flex;gap:10px}
+    #auxPick .btns button,#padDel .btns button{flex:1;height:54px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-weight:800;font-size:17px}
+    #padDel .btns .del{background:#d13438;color:#fff;border-color:#d13438}
+    #auxPick .btns .go,#padDel .btns .go{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
     /* Timeline */
-    .timeline{display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:14px 18px}
+    .timeline{display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
     .tlTop{display:flex;align-items:baseline;gap:14px}
     #counter{font-size:clamp(30px,5vw,52px);font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.02em}
     #tlInfo{flex:1;color:var(--muted);font-weight:700;font-size:15px}
@@ -272,14 +294,14 @@ final class WebRemote {
     .aux{grid-template-columns:repeat(7,1fr)}
     .marks{grid-template-columns:1fr 1fr 1fr}
     #markerPads{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:-4px}
-    #markerPads .mk{height:clamp(40px,6.5vh,76px);border-radius:16px;border:1px solid var(--line);background:#3a2a10;color:var(--text);
+    #markerPads .mk{height:clamp(40px,6.5vh,76px);border-radius:9px;border:1px solid var(--line);background:#3a2a10;color:var(--text);
       font:700 clamp(16px,2vw,21px) -apple-system,system-ui,sans-serif;padding:4px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap;-webkit-tap-highlight-color:transparent}
     #markerPads .mk small{font-size:12px;color:var(--muted);font-weight:700}
     #markerPads .mk.cur{background:#a8701c;border-color:#e0a040}
     #markerPads .none{grid-column:1/-1;color:var(--muted);font-size:15px;text-align:center;padding:6px}
     .markerMenu{appearance:none;-webkit-appearance:none;text-align:center;text-align-last:center;font-size:clamp(18px,2.4vw,26px);padding:0 14px}
-    .pad.empty{pointer-events:none}
+    #pads:not(.dragging) .pad.empty{pointer-events:none}
     #dot{width:12px;height:12px;border-radius:50%;background:#ff4d4d;box-shadow:0 0 8px currentColor;flex:none}
     #dot.ok{background:#3ddc84}
     .tempo{grid-template-columns:1.1fr 1.2fr .7fr 1.4fr .7fr 1.1fr 1fr}
@@ -287,42 +309,55 @@ final class WebRemote {
     .tb.tap.hit{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
     .tempo .tb{height:clamp(70px,11vh,100px);font-size:clamp(22px,3.2vw,34px)}
     .tb.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-    .bpm{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:24px;border:1px solid var(--line);background:var(--panel2)}
+    .bpm{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;border:1px solid var(--line);background:var(--panel2)}
     .bpm input{width:100%;background:transparent;border:0;color:var(--text);text-align:center;font:inherit;font-size:clamp(28px,4vw,44px);font-weight:800}
     .bpm small{font-size:13px;color:var(--muted);font-weight:700}
-    .newaux{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:9px 14px;font:inherit;font-weight:800}
+    .newaux{flex:none;height:42px;background:var(--panel);border:0;color:var(--text);border-radius:8px;padding:0 14px;font:inherit;font-weight:700}
+    .newaux:disabled{opacity:.4}
     .marks .tb,.aux .tb{height:clamp(70px,11vh,100px);font-size:clamp(22px,3.2vw,34px)}
-    .tb{height:clamp(90px,17vh,150px);border-radius:24px;border:1px solid var(--line);background:var(--panel);color:var(--text);
+    .tb{height:clamp(90px,17vh,150px);border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);
       font:inherit;font-size:clamp(30px,5vw,54px);font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
-      box-shadow:0 6px 16px rgba(0,0,0,.35)}
+      }
     .aux .tb{height:clamp(70px,11vh,100px);font-size:clamp(22px,3.2vw,34px)}
     .tb small{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:.02em}
     .tb:active,.tb.held{background:var(--panel2);transform:scale(.97)}
     .tb.play{background:var(--play);border-color:var(--play);color:#032312}
     .tb.play small{color:#0b4a28}
     .tb.rec{color:var(--rec)}
-    @media (max-width:700px){#pads{grid-template-columns:repeat(4,minmax(0,1fr))}.main,.aux{grid-template-columns:repeat(3,1fr)}.tempo{grid-template-columns:repeat(4,1fr)}.marks{grid-template-columns:1fr 1fr 1fr}#markerPads{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media (max-width:700px){header{flex-wrap:wrap}.find{order:3;flex:1 0 100%}#undo{margin-left:auto}.main,.aux{grid-template-columns:repeat(3,1fr)}.tempo{grid-template-columns:repeat(4,1fr)}.marks{grid-template-columns:1fr 1fr 1fr}#markerPads{grid-template-columns:repeat(3,minmax(0,1fr))}}
     </style>
     </head>
     <body>
     <header>
-      <h1 class="logo">Plug<span>insert</span></h1>
+      <h1 class="logo" aria-label="Pluginsert"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M232 24L182.5 73.5M24 232L73.5 182.5M88 88L168 168M108.5 91.5L129 71a24 24 0 0 1 34 0l22 22a24 24 0 0 1 0 34L164.5 147.5M91.5 108.5L71 129a24 24 0 0 0 0 34l22 22a24 24 0 0 0 34 0L147.5 164.5"/></svg><b>Plug<span>insert</span></b></h1>
       <span id="dot" class="bad" title="Connection to the Mac"></span>
-      <nav class="tabs" id="pages"></nav>
+      <div class="find" id="find">
+        <svg viewBox="0 0 20 20" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg>
+        <input id="search" type="text" placeholder="Search" aria-label="Search" enterkeyhint="go" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <button id="clear" aria-label="Clear">✕</button>
+      </div>
+      <button class="newaux" id="undo" disabled>↩ Undo</button>
       <button class="newaux" id="newAux">＋ Aux</button>
-      <span id="msg">Connecting…</span>
     </header>
+    <div id="types"></div>
+    <div class="tabrow"><nav class="tabs" id="pages"></nav></div>
 
     <main id="padsView">
       <div id="pads"></div>
-      <aside><h2>Slot</h2><div id="slots" style="display:flex;flex-direction:column;gap:8px"></div></aside>
+      <div id="dropPads"></div>
+      <aside><h2>Insert</h2><div id="slots" style="display:flex;flex-direction:column;gap:8px"></div></aside>
     </main>
-    <footer id="padsFooter">Tap a pad to put its plug-in (or send) in the first free slot of the tracks selected in Pro Tools. Tap a slot first to choose where it goes.</footer>
 
     <div id="auxPick"><div class="box">
       <h3>Make SENDS Page</h3>
       <div id="auxList"></div>
       <div class="btns"><button id="auxNone">None</button><button id="auxAll">All</button><button id="auxCancel">Cancel</button><button class="go" id="auxGo">Make Page</button></div>
+    </div></div>
+
+    <div id="padDel"><div class="box">
+      <h3 id="padDelName"></h3>
+      <div class="btns" id="padMarks"><button id="padPin"></button><button id="padStar"></button></div>
+      <div class="btns"><button id="padDelCancel">Cancel</button><button class="del" id="padDelGo">Delete Pad</button></div>
     </div></div>
 
     <section id="trView">
@@ -366,6 +401,7 @@ final class WebRemote {
       </div>
       <footer>Hold ⏪ / ⏩ to rewind or fast-forward. Tap a marker pad to jump to it. Drag the timeline to move in the session. − / + and TAP change the tempo by themselves; Set puts the meter (and a typed tempo) at the playhead.</footer>
     </section>
+    <div id="status"><span id="msg">Connecting…</span><button id="replace">Replace</button><button id="keep">Keep</button></div>
 
     <script>
     const T = new URLSearchParams(location.search).get('t') || '';
@@ -439,11 +475,47 @@ final class WebRemote {
       try { localStorage.setItem('mode', m); } catch (e) {}
       const tr = m === 'transport';
       document.getElementById('padsView').style.display = tr ? 'none' : 'flex';
-      document.getElementById('padsFooter').style.display = tr ? 'none' : 'block';
       document.getElementById('trView').style.display = tr ? 'flex' : 'none';
-      document.getElementById('newAux').style.display = tr ? 'none' : '';
+      ['newAux', 'undo', 'find'].forEach(id => { document.getElementById(id).style.display = tr ? 'none' : ''; });
+      document.getElementById('types').style.display = tr ? 'none' : 'flex';
       if (tr) fire('markers', {});
       if (last) render(last);
+    }
+    // 8 across and 5 down like the Mac; upright the same 40 pads are 5 across and 8 down, on a phone 4 across.
+    function columns() { return window.innerWidth <= 700 ? 4 : window.innerHeight > window.innerWidth ? 5 : 8; }
+    // Pads are as big as the screen allows with the whole page showing (a phone scrolls).
+    function fitPads(count) {
+      const view = document.getElementById('padsView'), pads = document.getElementById('pads');
+      if (!view.clientHeight || !pads.clientWidth) return;
+      const phone = window.innerWidth <= 700, gap = 8, cols = columns(), rows = Math.max(4, Math.ceil(count / cols));
+      const width = (pads.clientWidth - gap * (cols - 1)) / cols;
+      const byHeight = Math.floor((view.clientHeight - gap * (rows - 1)) / rows);
+      const row = phone ? Math.max(72, width / 1.35) : Math.min(width * 1.15, Math.max(46, byHeight));
+      const css = document.documentElement.style;
+      css.setProperty('--cols', cols);
+      css.setProperty('--col', Math.floor(width) + 'px');
+      css.setProperty('--row', Math.floor(row) + 'px');
+      padFont = Math.max(11, Math.min(21, width / 7.4, (row - 10) / 3.7));
+      padRoom = width - 25;
+      css.setProperty('--font', padFont + 'px');
+      css.setProperty('--slot', Math.floor((view.clientHeight - 24 - gap * 10) / 10) + 'px');
+    }
+    // Typing must not move the page under the keyboard.
+    window.addEventListener('scroll', () => window.scrollTo(0, 0));
+    window.addEventListener('resize', () => { tabSig = ''; if (last) render(last); });
+    // The tabs are only redrawn when they change, so scrolling them isn't interrupted.
+    let tabSig = '';
+    function showTabs(sig, tabs) {
+      if (sig === tabSig) return;
+      tabSig = sig;
+      const nav = document.getElementById('pages'), at = nav.scrollLeft;
+      nav.replaceChildren(...tabs);
+      nav.scrollLeft = at;
+      const on = nav.querySelector('.on:not(.tr)'), tr = nav.querySelector('.tr');
+      if (!on) return;
+      const room = nav.clientWidth - (tr ? tr.offsetWidth : 0) - 12, left = on.offsetLeft - nav.offsetLeft;
+      if (left < nav.scrollLeft) nav.scrollLeft = left - 40;
+      else if (left + on.offsetWidth > nav.scrollLeft + room) nav.scrollLeft = left + on.offsetWidth - room + 40;
     }
     let seenBuild = null;
     function render(s) {
@@ -453,7 +525,7 @@ final class WebRemote {
         seenBuild = s.build;
       }
       last = s;
-      msg(s.message || '');
+      renderStatus(s);
       renderMarkers(s.markers);
       renderTempo(s);
       renderTimeline(s);
@@ -463,45 +535,179 @@ final class WebRemote {
         // Transport only: no plug-in / send pages up here, just a way back to the pads.
         const back = el('button', '', '‹ Pads');
         back.onclick = () => setMode('pads');
-        document.getElementById('pages').replaceChildren(back, el('button', 'tr on', 'Transport'));
+        showTabs('transport', [back, el('button', 'tr on', 'Transport')]);
         return;
       }
-      const tabs = s.pages.map((name, i) => {
-        const b = el('button', (mode === 'pads' && i === s.page) ? 'on' : '', name);
-        b.onclick = () => { if (mode !== 'pads') setMode('pads'); act('page', {n: i}); };
+      chooseType(s);
+      const tabs = shownPages(s).map(i => {
+        const name = s.pages[i];
+        const b = el('button', (mode === 'pads' && !filtering() && i === s.page) ? 'on' : '', name);
+        b.dataset.page = i;
+        if (s.sends && s.sends.page === i) {
+          b.classList.add('sends');
+          b.style.setProperty('--s', s.sends.color);
+          b.style.setProperty('--se', s.sends.edge);
+          b.style.setProperty('--si', s.sends.light ? '#111' : '#fff');
+          b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 1.6 15.4 7 9 12.4V9.3C5.300 9.300 2.800 10.500.7 14 .9 8.600 3.800 4.900 9 4.700z"/></svg>';
+          b.append(name);
+        }
+        b.onclick = () => { if (mode !== 'pads') setMode('pads'); openPage(i); };
         return b;
       });
       const tb = el('button', 'tr' + (mode === 'transport' ? ' on' : ''), 'Transport');
       tb.onclick = () => setMode('transport');
       tabs.push(tb);
-      document.getElementById('pages').replaceChildren(...tabs);
+      showTabs(JSON.stringify([s.pages, s.hidden, s.page, s.sends, filtering()]), tabs);
       if (mode !== 'pads') return;
       if (drag || holdTimer) return;   // don't rebuild the pads under a finger that's dragging one
-      let lastPad = 0;
-      s.pads.forEach((p, i) => { if (p) lastPad = i; });
-      const count = Math.max(16, (Math.floor(lastPad / 8) + 1) * 8);
-      document.getElementById('pads').replaceChildren(...s.pads.slice(0, count).map((p, i) => {
-        const b = el('button', 'pad' + (p ? '' : ' empty') + (p && p.send ? ' send' : '') + (s.busyPad === i ? ' busy' : ''), p ? p.name : '');
+      const count = s.pads.length;
+      fitPads(count);
+      renderTypes(s);
+      const box = document.getElementById('pads');
+      if (filtering()) {
+        if (!found.pads.length) box.replaceChildren(el('div', 'nothing', found.waiting ? '' : found.name ? 'No plug-in called “' + found.name + '”' : 'No plug-in pads yet. Press Scan Plug-ins on the computer.'));
+        else box.replaceChildren(...found.pads.map((p, i) => {
+          const b = padButton(p, s.busyKey === p.key);
+          b.dataset.i = i;
+          if (searchText() && i === chosen) b.classList.add('chosen');
+          b.onclick = () => { if (Date.now() - lastSwipe > 400 && Date.now() - lastDrag > 400) insertFound(p); };
+          return b;
+        }));
+      } else box.replaceChildren(...s.pads.map((p, i) => {
+        const b = padButton(p, s.busyPad === i);
         b.dataset.i = i;
-        if (p) {
-          b.style.background = 'linear-gradient(180deg,' + p.color + ',' + p.color + 'cc)';
-          b.style.color = p.light ? '#111' : '#fff';
-          b.onclick = () => { if (Date.now() - lastSwipe > 400 && Date.now() - lastDrag > 400) act('pad', {i}); };
-        }
+        if (p) b.onclick = () => { if (Date.now() - lastSwipe > 400 && Date.now() - lastDrag > 400) act('pad', {i}); };
         return b;
       }));
-      if (s.sendsPage) {
-        const add = el('button', 'sendsAdd');
-        add.append('＋ Add Aux Tracks', el('small', '', "pick from the session's aux tracks"));
-        add.onclick = () => act('addAuxToSends', {});
-        document.getElementById('pads').prepend(add);
-      }
+      const slot = s.question ? s.question.slot : filtering() && found.slot != null ? found.slot : s.slot;
       document.getElementById('slots').replaceChildren(...Array.from({length: s.slotCount}, (_, i) => {
-        const b = el('button', 'slot' + (s.slot === i ? ' on' : ''), String.fromCharCode(65 + i));
+        const b = el('button', 'slot' + (slot === i ? ' on' : ''), String.fromCharCode(65 + i));
         b.onclick = () => act('slot', {i});
         return b;
       }));
     }
+
+    // A pad whose longest word is too wide gets smaller letters, so words aren't cut in two.
+    let padFont = 16, padRoom = 100;
+    const ruler = document.createElement('canvas').getContext('2d');
+    function fontFor(name) {
+      ruler.font = '700 12px ' + getComputedStyle(document.body).fontFamily;
+      const widest = Math.max(1, ...name.split(' ').map(w => ruler.measureText(w).width)) / 12;
+      return Math.max(9, Math.min(padFont, padRoom / widest));
+    }
+    function padButton(p, busy) {
+      const b = el('button', 'pad' + (p ? '' : ' empty') + (busy ? ' busy' : ''));
+      if (!p) return b;
+      b.style.setProperty('--c', p.color);
+      const size = fontFor(p.name);
+      if (size < padFont) b.style.fontSize = size + 'px';
+      if (p.send) b.append(el('small', '', 'SEND'));
+      b.append(el('span', 'name', p.name.replace(/-/g, '‑')));   // don't break a name at its hyphen
+      if (p.noPad) b.append(el('small', '', 'No pad yet'));
+      if (p.pinned || p.starred) b.append(el('span', 'marks', (p.pinned ? '📌' : '') + (p.starred ? '★' : '')));
+      return b;
+    }
+
+    // --- Search and the type buttons. They belong to this iPad: the Mac window stays as it is.
+    const search = document.getElementById('search'), clearBtn = document.getElementById('clear');
+    let type = null, chosen = 0, found = {pads: []}, ask = 0, askTimer = null, waitingInsert = null;
+    const searchText = () => search.value.trim();
+    function filtering() { return type !== null || !!searchText(); }
+    // The plug-in pads are shown by type; only the other pages (SENDS, Starred, your own) have a tab.
+    const shownPages = s => s.pages.map((_, i) => i).filter(i => !(s.hidden || []).includes(i));
+    let opening = null, revision = null;   // opening: the page just tapped, until the Mac shows it
+    function openPage(i) { opening = {page: i, until: Date.now() + 3000}; type = null; endSearch(); act('page', {n: i}); }
+    function openType(name) { opening = null; type = name; try { localStorage.setItem('type', name); } catch (e) {} endSearch(); }
+    // A type is shown when no page is; pads changed on the Mac or here are read again.
+    function chooseType(s) {
+      if (opening && (s.page === opening.page || Date.now() > opening.until)) opening = null;
+      const names = (s.types || []).map(t => t.name), before = type;
+      const lost = type !== null && !names.includes(type);
+      if (lost || (type === null && !opening && (s.hidden || []).includes(s.page))) {
+        const saved = localStorage.getItem('type');
+        type = names.includes(saved) ? saved : names[0] || '';
+      }
+      if (filtering() && (type !== before || revision !== s.revision)) setTimeout(() => look(0, true), 0);
+      revision = s.revision;
+    }
+    function look(delay, again) {
+      if (!filtering()) return;
+      const n = ++ask;   // an older answer that comes late is ignored
+      clearTimeout(askTimer);
+      if (!again) chosen = 0;
+      // Pads of another type must not stay under this one's name, however long the answer takes.
+      const wanted = searchText() ? 'search' : 'type ' + type;
+      found = {pads: found.wanted === wanted ? found.pads : [], waiting: true, wanted};
+      askTimer = setTimeout(async () => {
+        try {
+          const r = await timed(url('find', searchText() ? {q: search.value} : {type}), 4000);
+          const answer = await r.json();
+          if (n === ask) { found = answer; found.wanted = wanted; chosen = Math.min(chosen, Math.max(0, found.pads.length - 1)); if (last) render(last); }
+        } catch (e) {
+          connected(false);
+          if (n === ask) setTimeout(() => { if (n === ask) look(0, true); }, 1000);
+        }
+      }, delay);
+    }
+    function changed() {
+      const on = !!searchText();
+      search.classList.toggle('on', on);
+      clearBtn.style.display = search.value ? 'block' : 'none';
+      padsView.scrollTop = 0;
+      if (filtering()) look(on ? 120 : 0); else { ask++; clearTimeout(askTimer); found = {pads: []}; }
+      if (last) render(last);
+    }
+    function endSearch() { search.value = ''; search.blur(); waitingInsert = null; changed(); }
+    search.addEventListener('input', () => { waitingInsert = null; changed(); });
+    search.addEventListener('keydown', e => {
+      if (e.isComposing) return;
+      const step = {ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns(), ArrowUp: -columns()}[e.key];
+      if (e.key === 'Escape') { if (last && last.question) answer('keep'); else endSearch(); }
+      else if (e.key === 'Enter') {
+        // Not an answer to the Replace question; and the results must belong to what is typed.
+        if (!found.waiting && found.pads[chosen] && !(last && last.question)) { search.blur(); insertFound(found.pads[chosen]); }
+      } else if (step && found.pads.length) {
+        if (found.pads[chosen + step]) chosen += step;
+        if (last) render(last);
+        const c = document.querySelector('.pad.chosen'); if (c) c.scrollIntoView({block: 'nearest'});
+      } else return;
+      e.preventDefault();
+    });
+    clearBtn.onclick = endSearch;
+    function insertFound(p) {
+      const args = {key: p.key};
+      if (searchText() && found.slot != null) args.slot = found.slot;
+      if (searchText() && last) waitingInsert = last.inserted;   // clear the search once it's in
+      act('insertFound', args);
+    }
+    let typeSig = '';
+    function renderTypes(s) {
+      const sig = JSON.stringify([s.types, searchText() ? null : type]);
+      if (sig === typeSig) return;
+      typeSig = sig;
+      document.getElementById('types').replaceChildren(...(s.types || []).map(t => {
+        const b = el('button', !searchText() && type === t.name ? 'on' : '');
+        b.style.setProperty('--c', t.color);
+        b.append(el('i'), t.name);
+        b.dataset.type = t.name;
+        b.onclick = () => openType(t.name);
+        return b;
+      }));
+    }
+
+    // --- The status line, the Replace question and Undo.
+    const status = document.getElementById('status'), undoBtn = document.getElementById('undo');
+    function renderStatus(s) {
+      status.className = s.question ? 'ask' : '';
+      document.getElementById('msg').className = s.question ? '' : s.level || '';
+      msg(s.question ? s.question.text : s.message || '');
+      undoBtn.disabled = !s.undo;
+      if (waitingInsert !== null && s.inserted > waitingInsert) { waitingInsert = null; search.value = ''; setTimeout(changed, 0); }
+    }
+    function answer(what) { if (last && last.question) act(what, {id: last.question.id}); }
+    document.getElementById('replace').onclick = () => answer('replace');
+    document.getElementById('keep').onclick = () => answer('keep');
+    undoBtn.onclick = () => { if (last && last.undo) act('undo', {id: last.undo.id}); };
 
     // --- Markers menu.
     let markerSig = '';
@@ -618,12 +824,16 @@ final class WebRemote {
       const t = e.changedTouches[0], dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
       touchStart = null;
       if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.7) return;
-      const n = last.page + (dx < 0 ? 1 : -1);
-      if (n < 0 || n >= last.pages.length) return;
+      if (searchText()) return;
+      // The types first, then the pages.
+      const names = (last.types || []).map(x => x.name), pages = shownPages(last);
+      const at = type !== null ? names.indexOf(type) : names.length + pages.indexOf(last.page);
+      const n = at + (dx < 0 ? 1 : -1);
+      if (at < 0 || n < 0 || n >= names.length + pages.length) return;
       lastSwipe = Date.now();
       padsView.classList.add(dx < 0 ? 'swipeL' : 'swipeR');
       setTimeout(() => padsView.classList.remove('swipeL', 'swipeR'), 220);
-      act('page', {n});
+      if (n < names.length) openType(names[n]); else openPage(pages[n - names.length]);
     }, {passive: true});
 
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
@@ -697,10 +907,35 @@ final class WebRemote {
     document.getElementById('auxAll').onclick = () => auxBoxes().forEach(b => b.checked = true);
     document.getElementById('auxNone').onclick = () => auxBoxes().forEach(b => b.checked = false);
     document.getElementById('auxCancel').onclick = () => act('auxPicked', {cancel: 1});
-    document.getElementById('auxGo').onclick = () =>
-      act('auxPicked', {tracks: auxBoxes().filter(b => b.checked).map(b => b.value).join('\n')});
+    document.getElementById('auxGo').onclick = () => {
+      const tracks = auxBoxes().filter(b => b.checked).map(b => b.value);
+      act('auxPicked', {tracks: tracks.join('\n')});
+      const sends = last ? last.pages.findIndex(name => name.toLowerCase() === 'sends') : -1;
+      if (tracks.length && sends >= 0) openPage(sends);   // show what was made
+    };
 
-    // --- Hold a pad, then drag it onto another spot to swap them.
+    // --- Hold a pad and let go: pin, star or delete it.
+    let delPad = null;
+    const padDel = document.getElementById('padDel');
+    function askDelete(i) {
+      const p = type !== null ? found.pads[i] : last && last.pads[i];
+      if (!p) return;
+      delPad = {id: p.id};
+      document.getElementById('padDelName').textContent = p.name;
+      document.getElementById('padMarks').style.display = p.send ? 'none' : '';
+      document.getElementById('padPin').textContent = p.pinned ? 'Unpin' : 'Pin to Top';
+      document.getElementById('padStar').textContent = p.starred ? 'Remove Star' : '★ Star';
+      padDel.style.display = 'flex';
+    }
+    function closeDelete() { delPad = null; padDel.style.display = 'none'; }
+    document.getElementById('padDelCancel').onclick = closeDelete;
+    document.getElementById('padDelGo').onclick = () => { const d = delPad; closeDelete(); if (d) act('deletePad', d); };
+    [['padPin', 'pinPad'], ['padStar', 'starPad']].forEach(([id, a]) => {
+      document.getElementById(id).onclick = () => { const d = delPad; closeDelete(); if (d) act(a, d); };
+    });
+    padDel.addEventListener('click', e => { if (e.target === padDel) closeDelete(); });
+
+    // --- Hold a pad, then drag it onto another spot; pads in the way move to the right.
     let drag = null, holdTimer = null, holdStart = null, lastDrag = 0;
     const padsBox = document.getElementById('pads');
     function moveGhost(x, y) { drag.ghost.style.left = (x - drag.dx) + 'px'; drag.ghost.style.top = (y - drag.dy) + 'px'; }
@@ -720,6 +955,11 @@ final class WebRemote {
         drag = {from: Number(pad.dataset.i), pad, ghost, dx: holdStart.x - r.left, dy: holdStart.y - r.top, over: null};
         pad.classList.add('lifted');
         padsBox.classList.add('dragging');
+        if (searchText()) {
+          drag.found = found.pads[drag.from];
+          search.blur();
+          showDrop(type !== null ? {type} : {page: last.page});
+        }
         moveGhost(holdStart.x, holdStart.y);
       }, 350);
     }, {passive: true});
@@ -730,14 +970,66 @@ final class WebRemote {
         return;
       }
       e.preventDefault();
+      if (Math.hypot(t.clientX - holdStart.x, t.clientY - holdStart.y) > 12) drag.moved = true;
       moveGhost(t.clientX, t.clientY);
       const under = document.elementFromPoint(t.clientX, t.clientY);
-      const target = under && under.closest('#pads .pad');
+      const target = !under ? null : !drag.found ? under.closest('#pads .pad')
+        : drag.moved ? under.closest('#dropPads .pad, #types button, #pages button[data-page]') : null;
+      if (drag.found && target !== drag.over) {
+        // Waiting on a type or page opens it.
+        clearTimeout(drag.wait);
+        const place = target && placeOf(target);
+        if (place) drag.wait = setTimeout(() => { if (drag) showDrop(place); }, 450);
+      }
       if (drag.over && drag.over !== target) drag.over.classList.remove('dropover');
       drag.over = (target && target !== drag.pad) ? target : null;
       if (drag.over) drag.over.classList.add('dropover');
     }, {passive: false});
-    function endDrag() {
+    const dropBox = document.getElementById('dropPads');
+    const placeOf = b => b.dataset.type !== undefined ? {type: b.dataset.type} : b.dataset.page !== undefined ? {page: Number(b.dataset.page)} : null;
+    // The pads of a type or page, to drop a search result on.
+    async function showDrop(place) {
+      const d = drag;
+      d.place = place;
+      padsView.classList.add('dropping');
+      padsView.scrollTop = 0;
+      dropBox.replaceChildren();
+      document.querySelectorAll('#types button, #pages button[data-page]').forEach(b => {
+        const p = placeOf(b); b.classList.toggle('on', place.type !== undefined ? p.type === place.type : p.page === place.page);
+      });
+      try {
+        const pads = (await (await timed(url('find', place), 4000)).json()).pads;
+        if (drag !== d || d.place !== place) return;
+        const all = pads.concat(Array(Math.max(place.type !== undefined ? 1 : 0, 40 - pads.length)).fill(null));
+        dropBox.replaceChildren(...all.map((p, i) => {
+          const b = padButton(p, false);
+          if (p || place.page !== undefined) b.dataset.i = i;   // an empty spot in a type is its end
+          return b;
+        }));
+      } catch (e) { connected(false); }
+    }
+    async function dropFound(d) {
+      const place = placeOf(d.over) || d.place, args = Object.assign({key: d.found.key}, place);
+      if (d.over.dataset.i !== undefined) args.to = d.over.dataset.i;
+      await act('dropPad', args);
+      if (last && last.level === 'success') { if (place.type !== undefined) openType(place.type || (last.types[0] || {}).name || null); else openPage(place.page); }
+    }
+    function endFoundDrag(d, e) {
+      clearTimeout(d.wait);
+      padsView.classList.remove('dropping');
+      dropBox.replaceChildren();
+      typeSig = tabSig = '';   // draw the buttons again
+      if (d.over) d.over.classList.remove('dropover');
+      if (e.type === 'touchend' && e.cancelable) e.preventDefault();   // not a tap on the result
+      if (d.over && e.type === 'touchend') dropFound(d);
+      if (last) render(last);
+    }
+    function moveTo(from, to) {
+      const args = {from, to};
+      if (type !== null && found.pads[from]) { args.type = type; args.id = found.pads[from].id; }
+      act('movePad', args);
+    }
+    function endDrag(e) {
       clearTimeout(holdTimer); holdTimer = null;
       if (!drag) return;
       const d = drag;
@@ -745,10 +1037,13 @@ final class WebRemote {
       d.ghost.remove();
       d.pad.classList.remove('lifted');
       padsBox.classList.remove('dragging');
-      if (d.over) { d.over.classList.remove('dropover'); act('movePad', {from: d.from, to: Number(d.over.dataset.i)}); }
+      if (d.found) { endFoundDrag(d, e); return; }
+      if (d.over) { d.over.classList.remove('dropover'); moveTo(d.from, Number(d.over.dataset.i)); }
       else if (last) render(last);
+      // Held without moving: the finger's own tap mustn't land on the delete question.
+      if (!d.moved && e.type === 'touchend') { if (e.cancelable) e.preventDefault(); askDelete(d.from); }
     }
-    document.addEventListener('touchend', endDrag);
+    document.addEventListener('touchend', endDrag, {passive: false});
     document.addEventListener('touchcancel', endDrag);
 
     // --- Transport buttons (⏪ ⏩ repeat while held).

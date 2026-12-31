@@ -21,6 +21,11 @@ enum PTError: LocalizedError {
     case menuItemDisabled(String)
     case auxFailed(String)
     case tooSlow
+    case menuOpen
+    case slotUsed(String, Int, String)
+    case notReplaced(String, Int, String)
+    case slotChanged(String, Int, String)
+    case notRemoved(String, Int, String)
 
     var errorDescription: String? {
         switch self {
@@ -29,7 +34,7 @@ enum PTError: LocalizedError {
         case .notRunning:
             return "Pro Tools is not running."
         case .mixWindowNotFound:
-            return "Open the Mix (⌘=) or Edit window in Pro Tools."
+            return "Open the Mix (⌘=) or Edit window in Pro Tools. If a message is open there, close it first."
         case .trackNotFound(let t):
             return "Track “\(t)” isn't visible in the Mix or Edit window."
         case .noInsertButtons(let t):
@@ -47,7 +52,7 @@ enum PTError: LocalizedError {
         case .notInserted(let name):
             return "Clicked “\(name)” but the insert slot stayed empty."
         case .pluginChooserIsDialog:
-            return "Pro Tools opened its plug-in chooser as a window — run Probe insert menu… and send the result so this can be supported."
+            return "Pro Tools opened its plug-in chooser as a window — choose Tools › Save Diagnostics for Support and send the result so this can be supported."
         case .clickOutsideTrack(let t):
             return "Didn't click: the insert button's reported position isn't inside “\(t)” in the Mix window."
         case .emptyMenuPath:
@@ -57,6 +62,17 @@ enum PTError: LocalizedError {
             return "Menu item “\(name)” not found. Available here: \(list)\(available.count > 25 ? ", …" : "")"
         case .tooSlow:
             return "Pro Tools answered too slowly to read its plug-in menu — stop playback and try again."
+        case .menuOpen:
+            return "A menu is open in Pro Tools. Close it, then try again."
+        case .slotUsed(let t, let slot, let name):
+            return "Insert \(InsertSlot.letter(slot)) on “\(t)” has \(name) in it now — nothing was replaced. Try again."
+        case .notReplaced(let t, let slot, let name):
+            return "Insert \(InsertSlot.letter(slot)) on “\(t)” still has \(name) — it wasn't replaced."
+        case .slotChanged(let t, let slot, let name):
+            return name.isEmpty ? "Insert \(InsertSlot.letter(slot)) on “\(t)” is already empty."
+                                : "Insert \(InsertSlot.letter(slot)) on “\(t)” has \(name) in it now — left alone."
+        case .notRemoved(let t, let slot, let name):
+            return "\(name) is still in insert \(InsertSlot.letter(slot)) on “\(t)”."
         case .auxFailed(let message):
             return message
         case .menuItemDisabled(let name):
@@ -93,6 +109,10 @@ struct ProToolsController {
         /// Where the plug-in was found below the "plugin" menu, e.g. ["Dynamics", "BF-76 (mono)"].
         /// Remembered so the next insert can go straight there.
         let learnedPath: [String]?
+        /// The plug-in that was in the slot before, if any.
+        let replaced: String?
+        /// What Pro Tools shows in the slot now; nil when it can't be read. Undo checks it's still there.
+        let contents: String?
     }
 
     struct Strip {
@@ -329,17 +349,35 @@ struct ProToolsController {
         return texts
     }
 
+    // MARK: Open menus
+
+    /// Throws when a menu is open in Pro Tools: working under it can hang Pro Tools.
+    private func checkNoMenu(_ app: AXElement) throws {
+        if findOpenMenu(app) != nil { throw PTError.menuOpen }
+    }
+
+    /// Closes a menu left open in Pro Tools, which must be the front app (Escape goes there).
+    func closeOpenMenu() {
+        guard let (running, app) = try? application(), running.isActive else { return }
+        app.setTimeout(0.5)
+        guard findOpenMenu(app) != nil else { return }
+        closeMenus(app)
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+
     // MARK: Insert
 
     /// Inserts `plugin` on `track`. `slot` nil means the first free insert.
     /// Returns the insert index used (0 = A) and the menu item that was clicked.
+    /// `mayReplace`: the plug-in that may be replaced; anything else in the slot stops the insert.
+    /// Without it (`.anything`) a used slot is replaced.
     @discardableResult
     func insert(_ plugin: PluginSlot, onTrack track: String, slot requestedSlot: Int?,
-                knownPath: [String]? = nil) throws -> InsertResult {
+                knownPath: [String]? = nil, mayReplace: Replacing = .anything) throws -> InsertResult {
         if plugin.padKind != kind {
             var forPad = self
             forPad.kind = plugin.padKind
-            return try forPad.insert(plugin, onTrack: track, slot: requestedSlot, knownPath: knownPath)
+            return try forPad.insert(plugin, onTrack: track, slot: requestedSlot, knownPath: knownPath, mayReplace: mayReplace)
         }
         let path = plugin.pathComponents
         guard !path.isEmpty else { throw PTError.emptyMenuPath }
@@ -354,30 +392,14 @@ struct ProToolsController {
         defer { step("end"); Self.recordTiming("\(plugin.name) → \(track): " + steps.joined(separator: ", ")) }
 
         let (running, app) = try application()
+        try checkNoMenu(app)
         if !running.isActive {
             Self.bringToFront(running)
             _ = poll(timeout: 0.5, interval: 0.02) { running.isActive ? true : nil }
             Thread.sleep(forTimeInterval: 0.05)
         }
 
-        // Work in whichever of the Mix/Edit windows is in front; fall back to the other.
-        let windows = workWindows(app)
-        guard !windows.isEmpty else { throw PTError.mixWindowNotFound }
-        var candidate: (window: AXElement, strip: Strip, selectors: [AXElement])?
-        var sawTrack = false
-        for window in windows {
-            guard let strip = strips(in: window).first(where: { $0.name == track }) else { continue }
-            sawTrack = true
-            let found = buttons(in: strip, keyword: selectorKeyword)
-            if !found.isEmpty {
-                candidate = (window, strip, found)
-                break
-            }
-        }
-        guard let target = candidate else {
-            if !sawTrack { throw PTError.trackNotFound(track) }
-            throw kind == .send ? PTError.noSendButtons(track) : PTError.noInsertButtons(track)
-        }
+        let target = try findSlots(of: track, app: app)
         let mix = target.window
         let strip = target.strip
         let selectors = target.selectors
@@ -399,6 +421,8 @@ struct ProToolsController {
         let windowsBefore = app.windows
         let assignment = slot < assignments.count ? assignments[slot] : nil
         let slotIsFree = !isOccupied(slot, selectors: selectors, assignments: assignments)
+        let before = slotIsFree ? nil : contents(slot, selectors: selectors, assignments: assignments)
+        if case .only(let name) = mayReplace, let before, before != name { throw PTError.slotUsed(track, slot, before) }
         let menu = try openMenu(selector: selectors[slot], assignment: slotIsFree ? assignment : nil,
                                 strip: strip, mix: mix, app: app) { menu in
             path.count == 1 ? !availableRoots(in: menu).isEmpty || isPluginList(menu)
@@ -426,9 +450,90 @@ struct ProToolsController {
                 empties.contains(assignment.valueString.trimmingCharacters(in: .whitespaces).lowercased()) ? nil : true
             }
             if filled == nil { throw PTError.notInserted(clicked) }
+            // A used slot is never empty, so also see that the plug-in changed (unless it's the same one again).
+            if let before, !sameName(before, clicked) {
+                let changed = poll(timeout: 2.0, interval: 0.02) { () -> Bool? in
+                    let now = assignment.valueString.trimmingCharacters(in: .whitespaces)
+                    return now == before || empties.contains(now.lowercased()) ? nil : true
+                }
+                if changed == nil { throw PTError.notReplaced(track, slot, before) }
+            }
         }
         if closePluginWindow { closeNewWindows(app, before: windowsBefore) }
-        return InsertResult(slot: slot, menuItem: clicked, learnedPath: learned)
+        return InsertResult(slot: slot, menuItem: clicked, learnedPath: learned, replaced: before,
+                            contents: assignment?.valueString.trimmingCharacters(in: .whitespaces))
+    }
+
+    enum Replacing {
+        case anything
+        /// This plug-in, or with nil none at all.
+        case only(String?)
+    }
+
+    /// The track's strip and insert (or send) selectors, in whichever of the Mix/Edit windows
+    /// is in front; falls back to the other.
+    private func findSlots(of track: String, app: AXElement) throws -> (window: AXElement, strip: Strip, selectors: [AXElement]) {
+        let windows = workWindows(app)
+        guard !windows.isEmpty else { throw PTError.mixWindowNotFound }
+        var sawTrack = false
+        for window in windows {
+            guard let strip = strips(in: window).first(where: { $0.name == track }) else { continue }
+            sawTrack = true
+            let found = buttons(in: strip, keyword: selectorKeyword)
+            if !found.isEmpty { return (window, strip, found) }
+        }
+        if !sawTrack { throw PTError.trackNotFound(track) }
+        throw kind == .send ? PTError.noSendButtons(track) : PTError.noInsertButtons(track)
+    }
+
+    private func contents(_ slot: Int, selectors: [AXElement], assignments: [AXElement]) -> String {
+        (slot < assignments.count ? assignments[slot] : selectors[slot]).valueString.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Pro Tools may show less of the name in the slot than in the menu.
+    private func sameName(_ shown: String, _ menuItem: String) -> Bool {
+        let a = PluginScanner.key(normalized(shown)), b = PluginScanner.key(normalized(menuItem))
+        return !a.isEmpty && !b.isEmpty && (a.hasPrefix(b) || b.hasPrefix(a))
+    }
+
+    /// The plug-in in insert `slot`, nil when it's empty. Only reads: Pro Tools stays where it is.
+    func pluginInSlot(_ slot: Int, onTrack track: String) throws -> String? {
+        let (_, app) = try application()
+        let target = try findSlots(of: track, app: app)
+        guard slot < target.selectors.count else { throw PTError.slotUnavailable(track, slot) }
+        let assignments = buttons(in: target.strip, keyword: assignmentKeyword)
+        guard isOccupied(slot, selectors: target.selectors, assignments: assignments) else { return nil }
+        return contents(slot, selectors: target.selectors, assignments: assignments)
+    }
+
+    /// Empties insert `slot` with the menu's "no insert" (Pro Tools' own Undo doesn't cover plug-ins),
+    /// but only while `expected` is still in it.
+    func removePlugin(fromSlot slot: Int, onTrack track: String, expected: String) throws {
+        let (running, app) = try application()
+        try checkNoMenu(app)
+        let target = try findSlots(of: track, app: app)
+        guard slot < target.selectors.count else { throw PTError.slotUnavailable(track, slot) }
+        let assignments = buttons(in: target.strip, keyword: assignmentKeyword)
+        func now() -> String? {
+            isOccupied(slot, selectors: target.selectors, assignments: assignments)
+                ? contents(slot, selectors: target.selectors, assignments: assignments) : nil
+        }
+        guard now() == expected else { throw PTError.slotChanged(track, slot, now() ?? "") }
+        if !running.isActive {
+            Self.bringToFront(running)
+            _ = poll(timeout: 0.5, interval: 0.02) { running.isActive ? true : nil }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        bringToFront(target.window)
+        func noInsert(_ menu: AXElement) -> AXElement? { bestMatch("no insert", in: menuItems(menu), fuzzy: false) }
+        let menu = try openMenu(selector: target.selectors[slot], assignment: nil, strip: target.strip,
+                                mix: target.window, app: app) { noInsert($0) != nil }
+        defer { closeMenus(app) }
+        guard let item = noInsert(menu) else { throw PTError.menuItemNotFound("no insert", available: menuItems(menu).map(\.title)) }
+        _ = try pressChain([item], app: app)
+        guard poll(timeout: 2.0, interval: 0.02, until: { now() == nil ? true : nil }) != nil else {
+            throw PTError.notRemoved(track, slot, expected)
+        }
     }
 
     /// Plug-in windows left open from earlier inserts can sit in front of the Mix
@@ -849,6 +954,13 @@ struct ProToolsController {
         let target = normalized(name)
         result += all.filter { $0.title == target }.prefix(3).map(\.path)
         result += all.filter { $0.title.hasPrefix(target) }.prefix(3).map(\.path)
+        // Same name with different spaces or hyphens: "LittlePlate" / "Little Plate", "LA3A" / "LA-3A".
+        let key = PluginScanner.key(target)
+        if key.count >= 4 {
+            let keyed = all.map { (path: $0.path, key: PluginScanner.key($0.title)) }
+            result += keyed.filter { $0.key == key }.prefix(3).map(\.path)
+            result += keyed.filter { $0.key.hasPrefix(key) }.prefix(3).map(\.path)
+        }
         let words = tokens(name)
         let needed = words.count >= 4 ? words.count - 1 : words.count
         result += ranked(words) { _, hits, _ in hits > 0 && hits >= needed }
