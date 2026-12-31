@@ -145,6 +145,8 @@ struct AppConfig: Codable {
     var scanMostUsed = false
     /// The colour chosen for the SENDS tab and the send pads; nil is the standard one.
     var sendsColour: RGB? = nil
+    /// Pro Tools' purple instead of turquoise, in the window and on the iPad.
+    var purpleLook = false
 
     init(pages: [[PluginSlot?]]) { self.pages = pages }
 
@@ -173,6 +175,7 @@ struct AppConfig: Codable {
         scanLayout = (try? c.decodeIfPresent(ScanLayout.self, forKey: .scanLayout)) ?? .maker
         scanMostUsed = try c.decodeIfPresent(Bool.self, forKey: .scanMostUsed) ?? false
         sendsColour = try? c.decodeIfPresent(RGB.self, forKey: .sendsColour)
+        purpleLook = (try? c.decodeIfPresent(Bool.self, forKey: .purpleLook)) ?? false
 
     }
 

@@ -1,223 +1,110 @@
+<div align="center">
+
+<img src="docs/icon.png" width="104" alt="Pluginsert icon">
+
 # Pluginsert for Pro Tools
 
 **Put plug-ins and sends on your Pro Tools tracks with one click or one tap.**
 
-Pluginsert is a Mac app that turns your plug-ins into pads. Select tracks in Pro Tools, press a pad, and the plug-in is on all of them. No more digging through insert menus.
+Select tracks in Pro Tools, press a pad, and the plug-in is on all of them.<br>
+Use it on your Mac, on an iPad, or both together.
 
-Use it the way that suits you:
+**[Download for Mac](https://github.com/shafriryuval-code/Pluginsert-for-ProTools/releases/latest/download/Pluginsert-macOS.zip)**
 
-* **On the computer.** A window next to Pro Tools, or on top of it, with search, pads and shortcuts.
-* **On an iPad.** The same pads on a touch screen, plus transport, markers and tempo.
-* **Both together.** They share the same pads, so a change on one shows up on the other.
+<sub>Free and open source. macOS 13 or later, Apple Silicon and Intel.</sub>
 
-![The Pluginsert window on the Mac](docs/mac.png)
+<img src="docs/mac.png" width="760" alt="The Pluginsert window on the Mac">
 
-**Using Pluginsert?** I'd love to hear from you. Say hi, ask a question or report a problem at [shafriryuval@gmail.com](mailto:shafriryuval@gmail.com?subject=Pluginsert).
-
-**Contents:** [What it does](#what-it-does) · [Install](#install) · [First steps](#first-steps) · [Plug-ins](#plug-ins) · [Sends and auxes](#sends-and-auxes) · [Organize your pads](#organize-your-pads) · [iPad](#ipad) · [Transport panel and Sidecar](#transport-panel-and-sidecar) · [Shortcuts](#shortcuts) · [Troubleshooting](#troubleshooting) · [Good to know](#good-to-know) · [Build it yourself](#build-it-yourself)
+</div>
 
 ## What it does
 
-* **Inserts a plug-in** on every selected track, in the first free slot or the slot you choose.
-* **Finds any installed plug-in** as you type part of its name or its maker.
-* **Makes the pads for you** by scanning your plug-ins. Choose all of them, or only the ones you use most.
-* **Sorts them by type:** Dynamics, EQ, Reverb, Delay, Saturation and more, one click each.
-* **Adds sends** to your aux tracks. The SENDS page can fill itself when you open a session.
-* **Creates a stereo aux** and routes the selected tracks to it in one step.
-* **Asks before replacing** a plug-in, and can **undo** its last insert.
-* **Controls the session from the iPad:** play, record, markers, timeline, click, tempo and meter.
+* **Plug-in pads:** choose from your installed plug-ins and get a pad for each, sorted by type: EQ, Dynamics, Reverb and more.
+* **Search:** type part of a name and press Return. `b pro-q` puts Pro-Q 3 in insert B.
+* **Sends:** color an aux track purple in Pro Tools and it gets a pad. Press it to add a send to that aux on the selected tracks.
+* **New Aux:** creates a stereo aux and routes the selected tracks to it.
+* **Replace:** asks first if the insert you chose is already in use.
+* **Undo:** removes the last plug-in you added with Pluginsert. This clears Pro Tools' own undo history.
+* **iPad:** the same pads, plus transport, markers, click and tempo.
+* **Colors:** turquoise or Pro Tools purple, in **Tools › Colours**.
 
 ## Install
 
-**You need** a Mac with macOS 13 or later (Apple Silicon or Intel) and Pro Tools. Pluginsert was tested with Pro Tools 26.4 and 26.11. An iPad is optional.
+You need macOS 13 or later and Pro Tools (tested with 26.4 and 26.11).
 
-1. Download **Pluginsert-macOS.zip** from the [latest release](../../releases/latest) and unzip it.
-2. Drag **Pluginsert.app** into **Applications**.
-3. Open it. The app isn't notarized by Apple, so macOS blocks it the first time. Go to System Settings › Privacy & Security and click **Open Anyway**. On older versions of macOS you can also right-click the app and choose **Open**.
-4. In System Settings › Privacy & Security › **Accessibility**, switch Pluginsert on. This is how it works Pro Tools' menus for you, and nothing can be inserted without it.
+1. [Download Pluginsert](https://github.com/shafriryuval-code/Pluginsert-for-ProTools/releases/latest/download/Pluginsert-macOS.zip), unzip it and drag it to **Applications**.
+2. Open it. macOS says "Pluginsert.app" Not Opened. Click **Done**, not Move to Trash.
+3. Go to System Settings › Privacy & Security, scroll down and click **Open Anyway**.
+4. In Privacy & Security › **Accessibility**, switch Pluginsert on.
 
-**Updating from an older version?** Quit Pluginsert and replace the app in Applications. Then remove the old Pluginsert entry from the Accessibility list, add the new app and switch it on. Your pads are kept.
+**Updating from an older version?** In the Accessibility list, remove the old Pluginsert with **−**, then add the new one with **+**. Switching it off and on is not enough.
 
-### Set up Pro Tools
+## Use
 
-Pluginsert uses what is visible in the Mix or Edit window, so show these there (View › Mix/Edit Window Views):
+1. Click **Scan Plug-ins**, choose your plug-ins and click **Make Pads**. This replaces any pads you already have, except sends.
+2. In Pro Tools, show the inserts and sends in the Mix or Edit window.
+3. Select tracks and press a pad. To choose the insert, click a letter from A to J first.
 
-| To use | Show |
-| --- | --- |
-| Plug-ins | Inserts A–E, and F–J for the last five slots |
-| Sends | Sends A–E, and F–J for the last five slots |
-| New Aux | I/O |
-| Track selection | The Tracks list at the left of the window |
-| Tempo, meter and markers | The Tempo, Meter and Markers rulers in the Edit window |
+## Connect the iPad
 
-## First steps
+The iPad needs no app from the App Store. It opens a page that comes from your Mac, so keep Pluginsert open on the Mac.
 
-1. **Make your pads.** The first time Pluginsert opens, it lists your installed plug-ins. Untick the ones you don't want and click **Make Pads**. To do this later, click **Scan Plug-ins**.
-2. **Select one or more tracks** in Pro Tools.
-3. **Click a type,** such as EQ, and then a pad. The plug-in goes into the first free insert of every selected track.
+1. Connect the iPad to the same Wi-Fi network as the Mac. The Mac can also be on a cable to the same router.
+2. In Pluginsert on the Mac, click **iPad**. A QR code appears.
+3. Open the iPad's Camera, point it at the code and tap the link that appears. The Pluginsert page opens in Safari. If it doesn't, type the address shown under the code into Safari.
+4. In Safari, tap Share, then **Add to Home Screen**.
+5. Next time, open Pluginsert on the Mac and tap its icon on the iPad. It connects by itself.
 
-That's all you need. The rest of this page is for when you want more.
+<div align="center">
+<img src="docs/ipad.png" width="600" alt="Pluginsert on the iPad">
+</div>
 
-## Plug-ins
+* **Connected?** The dot beside the logo is green. Red means the iPad can't reach the Mac.
+* **Both together:** choose a type or page on one and the other follows. Search and the iPad's Transport tab stay separate.
+* **Transport tab:** play, record, markers, click, tempo and meter.
+* **Keep the link private.** Anyone on your network who has it can control Pluginsert.
 
-### Choose the slot
+## Something wrong?
 
-Click a letter from **A to J** first, and the next plug-in goes into that insert. After that, Pluginsert goes back to the first free slot. Click the letter again to cancel.
+<details>
+<summary>Nothing is inserted</summary>
 
-### Search
+In System Settings › Privacy & Security › Accessibility, remove Pluginsert, add it again and switch it on. Then choose **Tools › Restart Pluginsert**.
 
-Type part of a name or a maker, such as `la2a`, `pro-q` or `fabfilter`. Your own pads come first, then every other installed plug-in, even one without a pad.
+</details>
 
-* **Arrow keys** choose, **Return** inserts and **Esc** clears.
-* **Start with a slot letter** to choose the insert too: `b pro-q` and Return puts Pro-Q 3 in insert B.
-* **Drag a result onto a pad** to keep it there. On the iPad, hold it first, then drag.
-* **⌃⌥⌘P** brings Pluginsert forward from any app, ready for you to type.
+<details>
+<summary>It says no inserts or sends are showing</summary>
 
-### Replace and Undo
+Show them in the Mix or Edit window, from Pro Tools' View menu.
 
-If the slot you chose already has a plug-in, Pluginsert asks first: **Replace** or **Keep**.
+</details>
 
-**Undo** takes out the last plug-in Pluginsert inserted, on every track it went to. It goes one step back. If you just added an empty page with **+**, Undo removes that page first.
+<details>
+<summary>The iPad doesn't connect</summary>
 
-> **Before you use Replace or Undo:** both clear Pro Tools' own undo history. That is how Pro Tools behaves when a plug-in is removed. Undo also can't bring back a plug-in that was replaced.
+Click **iPad** on the Mac, then **Test on this Mac**. If the page opens there, the problem is the network:
 
-### Scan Plug-ins
-
-The scan window lists the AAX plug-ins in Pro Tools' plug-in folder, by maker.
-
-* **All** ticks everything. **Most Used** ticks only what it finds in sessions you saved in the last 6 months and in Pro Tools' logs.
-* **Color code by** gives the pads a color for each **Type** or each **Manufacturer**.
-* Types come from Pro Tools itself, so open Pro Tools once on a new Mac before you scan.
-* Waves plug-ins are listed only if they were used in those sessions or logs. You can still add one by hand: click an empty pad on one of your own pages and type its name.
-
-> **Make Pads starts clean.** It clears all your pages, including your own, pinned and starred pads. Only SENDS stays. Cancel changes nothing. To keep a page, use **Tools › Save This Page…** first.
-
-### UAD and plug-in windows
-
-* **Tools › Prefer UAD Native (UADx) Plug-ins** makes UAD pads insert the native version when there is one, and the DSP version when there isn't.
-* **Tools › Close Plug-in Window After Insert** keeps the screen tidy.
-
-## Sends and auxes
-
-### The SENDS page
-
-Every pad here is an aux track. Select tracks, press the pad, and they get a send to that aux in the first free send, or in the slot you chose. It works on mono and stereo tracks.
-
-There are three ways to fill the page:
-
-* **By itself.** Color an aux track **purple** in Pro Tools and it appears on the SENDS page. When the session closes, the page empties.
-* **Scan Sends** lists all the aux tracks in the session. Tick the ones you want and click **Make Page**. This replaces the send pads that were there.
-* **Tools › Add Selected Aux Tracks to SENDS Page** adds the ones selected in Pro Tools.
-
-You can save a SENDS page in the session folder and load it later, both from the **Tools** menu. The palette button beside SENDS changes its color, using Pro Tools' own Color Palette.
-
-### New Aux
-
-Select tracks, click **New Aux** (**+ Aux** on the iPad) and type a name. Pluginsert creates a stereo aux track and routes the outputs of the selected tracks to it. Pro Tools can't undo a new track or a changed output.
-
-If Pluginsert can't set the New Tracks window by itself, it asks you to set it to 1 Stereo Aux Input and press Create. Pro Tools remembers that for next time.
-
-## Organize your pads
-
-* **Move:** drag a pad to another spot. The pads after it move along.
-* **Pin:** right-click › **Pin to Top** keeps a pad first.
-* **Star:** right-click › **Star** also puts it on a **★ Starred** page.
-* **Edit:** right-click › **Edit…** changes the plug-in, name or color. Pluginsert completes the name as you type.
-* **Delete:** hold a pad down, then click **Delete Pad**.
-* **Your own pages:** click **+** for a new page, for example Vocals or Drums. Double-click its tab to rename it. **−** removes the page.
-* **Save and load pages:** right-click a page tab, or use the **Tools** menu.
-* **Many pads at once:** **Tools › Edit All Pads…** lists every pad, with find and replace.
-
-On the iPad, hold a pad and drag to move it. Hold it and let go to pin, star or delete it. Editing and scanning plug-ins are done on the Mac.
-
-**Keep on top** keeps the window above Pro Tools.
-
-## iPad
-
-![Pluginsert on the iPad](docs/ipad.png)
-
-The iPad doesn't need an app from the App Store. The Mac makes the page and the iPad opens it in Safari, so **Pluginsert must be running on the Mac**.
-
-### Connect
-
-1. Put the iPad and the Mac on the same network.
-2. In Pluginsert on the Mac, click **iPad** and scan the QR code with the iPad's camera.
-3. In Safari, choose Share › **Add to Home Screen**. Pluginsert now opens full screen with its own icon and reconnects by itself.
-
-The dot beside the logo is green when the iPad is connected to the Mac, and red when it isn't. A phone works too, with fewer pads across.
-
-> The QR code contains a private key. Anyone on your network who has that link can control Pluginsert, so don't share it.
-
-### Pads
-
-The iPad has the same search, types, SENDS, Undo and slots A–J as the Mac. Swipe left or right to move between types and pages.
-
-### Transport
-
-* **Play, stop, record,** start and end. Hold rewind or fast-forward to keep moving.
-* **Timeline:** see where you are and drag to move through the session.
-* **Markers** appear as pads. Tap one to jump to it.
-* **Click** on or off.
-* **Tempo and meter:** press − or +, tap the beat on **TAP**, or type a value and press **Set**. The change goes in at the playhead.
-
-For the timeline, set Pro Tools' main counter to Bars|Beats or Min:Sec.
-
-## Transport panel and Sidecar
-
-**Transport › Show Transport Panel** opens a small floating panel on the Mac with transport buttons, markers, click, tempo and meter. Here, tempo and meter are set at the start of the session. The panel shows only while Pro Tools or Pluginsert is in front.
-
-If you use the iPad as a second Mac screen with Sidecar, choose **Transport › Arrange on iPad (Sidecar)**. The Edit window fills the iPad and the panel sits under it. Tap with an Apple Pencil, because Sidecar doesn't click with a finger.
-
-## Shortcuts
-
-| Shortcut | What it does |
-| --- | --- |
-| ⌃⌥⌘P | Bring Pluginsert forward from any app and search |
-| ⌘F | Search |
-| ⇧⌘A | New stereo aux from the selected tracks |
-| ⇧⌘E | Scan Sends |
-| ⇧⌘P | Edit All Pads |
-| ⇧⌘T | Show the Transport Panel |
-| ⇧⌘I | Arrange on iPad (Sidecar) |
-
-Except for ⌃⌥⌘P, these work when Pluginsert is in front.
-
-## Troubleshooting
-
-**Nothing is inserted.** Check that Pluginsert is on in System Settings › Privacy & Security › Accessibility. If it is already on, remove it from the list, add it again and choose **Tools › Restart Pluginsert**.
-
-**"No inserts showing" or "No sends showing".** Show them in the Mix or Edit window, as in [Set up Pro Tools](#set-up-pro-tools).
-
-**"A menu is open in Pro Tools".** Close the menu and try again.
-
-**The iPad can't connect.** Click **iPad**, then **Test on this Mac**. If the page opens there, the problem is the network:
-* Both devices must be on the same network. Some guest and office networks don't let devices reach each other.
+* Both must be on the same network. Guest and office networks often block this.
 * In System Settings › Network › Firewall › Options, allow incoming connections for Pluginsert.
 * In Privacy & Security › Local Network, switch Pluginsert on.
 
-**The SENDS page stays empty.** Only purple aux tracks are added by themselves. Color them in Pro Tools, or click **Scan Sends**.
+</details>
 
-**Something else.** Click **Show log** to see what happened. **Tools › Save Diagnostics for Support** makes a file you can [email me](mailto:shafriryuval@gmail.com?subject=Pluginsert). It contains text from your Pro Tools windows, such as track names.
+<details>
+<summary>The SENDS page is empty</summary>
 
-## Good to know
+Only purple aux tracks are added by themselves. Click **Scan Sends** to choose others.
 
-* **Pluginsert works Pro Tools for you.** It opens the same menus you would, so Pro Tools comes to the front while it works. Wait for it to finish before you click.
-* **It stays on your network.** There is no account and nothing is sent over the internet. macOS may ask to let Pluginsert read some folders. It uses them to find your plug-ins and sessions.
-* **Your pads** are saved in `~/Library/Application Support/Pluginsert/`, with automatic backups in the `Backups` folder there.
+</details>
 
-## Build it yourself
+## Contact
 
-You need macOS 13 or later and Xcode or the Command Line Tools.
-
-```bash
-NO_INSTALL=1 bash scripts/build-app.sh
-```
-
-The app is made in `build/`. Without `NO_INSTALL=1`, the script also replaces the copy in Applications, resets its Accessibility permission and opens it. macOS asks for that permission again after every build.
+Questions, problems or just to say hi: [shafriryuval@gmail.com](mailto:shafriryuval@gmail.com?subject=Pluginsert)
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Pro Tools is a trademark of Avid Technology. Pluginsert is not affiliated with Avid. Plug-in names belong to their owners.
+MIT, see [LICENSE](LICENSE). Not affiliated with Avid. Pro Tools is a trademark of Avid Technology.
 
 <details>
 <summary>Icon credit</summary>

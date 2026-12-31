@@ -45,7 +45,7 @@ extension LogEntry.Level {
 }
 
 /// Accent used for the chosen insert slot, matching the iPad page.
-let slotAccent = Color(red: 0x2f / 255, green: 0xd9 / 255, blue: 0xc4 / 255)
+var slotAccent: Color { Look.purple ? Color(red: 0xad / 255, green: 0x80 / 255, blue: 1) : Color(red: 0x2f / 255, green: 0xd9 / 255, blue: 0xc4 / 255) }
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
@@ -55,6 +55,7 @@ struct ContentView: View {
     @State private var showingLog = false
 
     var body: some View {
+        let _ = Look.purple = state.config.purpleLook
         VStack(spacing: 0) {
             StatusBanner()
             VStack(alignment: .leading, spacing: 10) {
@@ -83,6 +84,7 @@ struct ContentView: View {
             StatusLine(showingLog: $showingLog)
             if showingLog { LogView().frame(height: 120) }
         }
+        .id(state.config.purpleLook)   // draws everything again in the other colour
         .background(Look.background)
         .background(WindowSetup(keepOnTop: state.keepOnTop))
         .fontDesign(.rounded)
@@ -116,6 +118,10 @@ struct ContentView: View {
 // MARK: Look
 
 enum Look {
+    /// AppConfig.purpleLook, set by ContentView before its parts are drawn. The purple of Pro Tools' own icon; `slotAccent` is a lighter one that can be read on dark.
+    static var purple = false
+    static var fill: Color { purple ? Color(cgColor: Logo.purple) : slotAccent }
+    static var onFill: Color { purple ? .white : .black.opacity(0.85) }
     static let background = Color(red: 0x1b / 255, green: 0x1c / 255, blue: 0x20 / 255)
     static let raised = Color(red: 0x29 / 255, green: 0x2b / 255, blue: 0x31 / 255)
     static let hover = Color(red: 0x36 / 255, green: 0x39 / 255, blue: 0x41 / 255)
@@ -126,7 +132,7 @@ enum Look {
     static let radius: CGFloat = 9
 }
 
-/// The window's buttons: dark grey, amber when chosen.
+/// The window's buttons: dark grey, turquoise or purple when chosen.
 struct BarButtonStyle: ButtonStyle {
     var on = false
     var height: CGFloat = 30
@@ -142,12 +148,12 @@ struct BarButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(style.on ? Color.black.opacity(0.85) : Look.text)
+                .foregroundStyle(style.on ? Look.onFill : Look.text)
                 .lineLimit(1)
                 .padding(.horizontal, style.padding)
                 .frame(height: style.height)
                 .background(RoundedRectangle(cornerRadius: 8)
-                    .fill(style.on ? slotAccent : hovering && enabled || configuration.isPressed ? Look.hover : Look.raised))
+                    .fill(style.on ? Look.fill : hovering && enabled || configuration.isPressed ? Look.hover : Look.raised))
                 .contentShape(Rectangle())
                 .opacity(enabled ? configuration.isPressed ? 0.8 : 1 : 0.4)
                 .onHover { hovering = $0 }
@@ -282,7 +288,7 @@ struct TypeButtons: View {
                     Button { state.show(.type(type)) } label: {
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(on ? Color.black.opacity(0.6) : PluginType.colours[type]?.color ?? Look.dim)
+                                .fill(on ? Look.purple ? .white : Color.black.opacity(0.6) : PluginType.colours[type]?.color ?? Look.dim)
                                 .frame(width: 9, height: 9)
                             Text(type).font(.system(size: 12, weight: .medium, design: .rounded))
                         }

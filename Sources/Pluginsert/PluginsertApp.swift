@@ -62,6 +62,10 @@ struct PluginsertApp: App {
                 Button("Load SENDS Page…") { state.loadSendsPage() }
                 Button("Clear All Send Pads…") { state.clearAllSendPads() }
                 Divider()
+                Picker("Colours", selection: $state.config.purpleLook) {
+                    Text("Turquoise").tag(false)
+                    Text("Pro Tools Purple").tag(true)
+                }
                 Toggle("Close Plug-in Window After Insert", isOn: $state.config.closePluginWindow)
                 Toggle("Prefer UAD Native (UADx) Plug-ins", isOn: $state.config.preferUADNative)
                 Divider()

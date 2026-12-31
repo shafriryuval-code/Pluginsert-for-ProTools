@@ -146,9 +146,13 @@ final class WebRemote {
     }
 
     /// The Home Screen icon: "P" in the Pluginsert orange on a dark tile, as PNG.
-    static let iconPNG: Data = {
-        Logo.png(180, corner: 0)   // the iPad rounds the corners itself
-    }()
+    static func icon(purple: Bool) -> Data {
+        Logo.png(180, corner: 0, inPurple: purple)   // the iPad rounds the corners itself
+    }
+
+    static func page(purple: Bool) -> String {
+        purple ? page.replacingOccurrences(of: "<html lang=\"en\">", with: "<html lang=\"en\" class=\"purple\">") : page
+    }
 
     static func randomToken() -> String {
         let alphabet = Array("abcdefghjkmnpqrstuvwxyz23456789")
@@ -171,7 +175,8 @@ final class WebRemote {
     <link rel="apple-touch-icon" href="/icon.png">
     <title>Pluginsert</title>
     <style>
-    :root{--bg:#1b1c20;--panel:#292b31;--panel2:#363941;--line:#33363d;--text:#ececee;--muted:#a6aab3;--accent:#2fd9c4;--accent-ink:#04211d;--rec:#ff4d4d;--play:#3ddc84}
+    :root{--bg:#1b1c20;--panel:#292b31;--panel2:#363941;--line:#33363d;--text:#ececee;--muted:#a6aab3;--accent:#2fd9c4;--accent-ink:#04211d;--bright:#2fd9c4;--logo-ink:#1b1c20;--rec:#ff4d4d;--play:#3ddc84}
+    .purple{--accent:#7825e4;--accent-ink:#fff;--bright:#ad80ff;--logo-ink:#fff}
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
     html,body{height:100%}
     body{margin:0;background:var(--bg);color:var(--text);
@@ -180,27 +185,27 @@ final class WebRemote {
       user-select:none;-webkit-user-select:none;display:flex;flex-direction:column;gap:8px;overflow:hidden}
     header{display:flex;align-items:center;gap:12px}
     .logo{display:flex;align-items:center;gap:9px;font-size:22px;letter-spacing:-.02em;margin:0}
-    .logo svg{width:32px;height:32px;padding:4px;border-radius:8px;background:var(--accent);fill:none;stroke:var(--bg);stroke-width:24;stroke-linecap:round}
+    .logo svg{width:32px;height:32px;padding:4px;border-radius:8px;background:var(--accent);fill:none;stroke:var(--logo-ink);stroke-width:24;stroke-linecap:round}
     .logo b{font-weight:800}
-    .logo span{color:var(--accent)}
+    .logo span{color:var(--bright)}
     /* One line that scrolls sideways; Transport stays in reach at its right end. */
     .tabs{display:flex;flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
     .tabs::-webkit-scrollbar,#types::-webkit-scrollbar{display:none}
     .tabs button{flex:none;white-space:nowrap;background:transparent;color:var(--muted);border:0;border-bottom:3px solid transparent;padding:8px 14px 6px;font:inherit;font-weight:700}
-    .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+    .tabs button.on{color:var(--text);border-bottom-color:var(--bright)}
     /* SENDS: a filled box in its own colour (chosen on the computer). */
     .tabs button.sends{display:flex;align-items:center;gap:8px;margin-right:6px;padding:7px 17px;border:1.5px solid var(--se);border-radius:10px;font-weight:800;color:var(--text);
       background:var(--panel);background:color-mix(in srgb,var(--s) 28%,transparent)}
     .tabs button.sends.on{background:var(--s);color:var(--si)}
     .tabs button.sends svg{width:15px;height:15px;fill:currentColor}
-    .tabs button.tr{color:var(--accent);background:var(--bg);position:sticky;right:-1px;margin-left:auto;box-shadow:-10px 0 10px var(--bg)}
+    .tabs button.tr{color:var(--bright);background:var(--bg);position:sticky;right:-1px;margin-left:auto;box-shadow:-10px 0 10px var(--bg)}
     .tabrow{display:flex;flex:none}
     .find{flex:1;min-width:0;display:flex;align-items:center;position:relative}
     .find svg{position:absolute;left:12px;width:17px;height:17px;stroke:var(--muted);pointer-events:none}
     #search{width:100%;height:42px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:17px;padding:0 42px 0 38px;outline:none;
       -webkit-appearance:none;appearance:none;user-select:text;-webkit-user-select:text}
     #search::placeholder{color:var(--muted);opacity:1}
-    #search.on{border-color:var(--accent)}
+    #search.on{border-color:var(--bright)}
     #clear{position:absolute;right:0;width:42px;height:42px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:18px;display:none}
     #types{display:flex;flex:none;gap:7px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
     #types button{flex:none;display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:0;border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:14px;font-weight:600}
@@ -226,8 +231,8 @@ final class WebRemote {
     .pad small{font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--muted)}
     .pad.empty{background:transparent;border:1px dashed var(--line)}
     .pad.empty::before{display:none}
-    .pad .marks{position:absolute;top:5px;right:7px;font-size:12px;line-height:1;color:var(--accent)}
-    .pad.chosen{outline:3px solid var(--accent);outline-offset:-3px}
+    .pad .marks{position:absolute;top:5px;right:7px;font-size:12px;line-height:1;color:var(--bright)}
+    .pad.chosen{outline:3px solid var(--bright);outline-offset:-3px}
     #pads .nothing{grid-column:1/-1;text-align:center;color:var(--muted);font-size:17px;padding:30px}
     .pad.busy{animation:pulse .7s infinite alternate}
     @keyframes pulse{to{opacity:.4}}
@@ -241,13 +246,13 @@ final class WebRemote {
     footer{color:var(--muted);font-size:13px;text-align:center}
     .pad{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
     .pad.lifted{opacity:.25}
-    .pad.dropover{outline:3px solid var(--accent);outline-offset:2px}
+    .pad.dropover{outline:3px solid var(--bright);outline-offset:2px}
     #pads.dragging .pad.empty,#dropPads .pad.empty{pointer-events:auto}
     /* A search result is dragged: the pads to drop it on. The results stay in the page, they hold the finger's touch. */
     #dropPads{display:none}
     #padsView.dropping #dropPads{display:grid}
     #padsView.dropping #pads{position:absolute;visibility:hidden;pointer-events:none}
-    #types button.dropover,#pages button.dropover{outline:3px solid var(--accent);outline-offset:-3px}
+    #types button.dropover,#pages button.dropover{outline:3px solid var(--bright);outline-offset:-3px}
     .ghost{position:fixed;z-index:50;pointer-events:none;transform:scale(1.08);box-shadow:0 14px 30px rgba(0,0,0,.6);opacity:.95}
     #auxPick,#padDel{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center}
     #auxPick .box,#padDel .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(560px,92vw);max-height:84vh;display:flex;flex-direction:column;gap:12px}
@@ -525,6 +530,7 @@ final class WebRemote {
         seenBuild = s.build;
       }
       last = s;
+      document.documentElement.classList.toggle('purple', !!s.purple);
       renderStatus(s);
       renderMarkers(s.markers);
       renderTempo(s);
@@ -576,7 +582,7 @@ final class WebRemote {
       } else box.replaceChildren(...s.pads.map((p, i) => {
         const b = padButton(p, s.busyPad === i);
         b.dataset.i = i;
-        if (p) b.onclick = () => { if (Date.now() - lastSwipe > 400 && Date.now() - lastDrag > 400) act('pad', {i}); };
+        if (p) b.onclick = () => { if (Date.now() - lastSwipe > 400 && Date.now() - lastDrag > 400) act('pad', {i, id: p.id}); };
         return b;
       }));
       const slot = s.question ? s.question.slot : filtering() && found.slot != null ? found.slot : s.slot;
@@ -608,25 +614,27 @@ final class WebRemote {
       return b;
     }
 
-    // --- Search and the type buttons. They belong to this iPad: the Mac window stays as it is.
+    // --- Search and the type buttons. Search belongs to this iPad; types and pages are the same here and on the Mac.
     const search = document.getElementById('search'), clearBtn = document.getElementById('clear');
     let type = null, chosen = 0, found = {pads: []}, ask = 0, askTimer = null, waitingInsert = null;
     const searchText = () => search.value.trim();
     function filtering() { return type !== null || !!searchText(); }
     // The plug-in pads are shown by type; only the other pages (SENDS, Starred, your own) have a tab.
     const shownPages = s => s.pages.map((_, i) => i).filter(i => !(s.hidden || []).includes(i));
-    let opening = null, revision = null;   // opening: the page just tapped, until the Mac shows it
+    let opening = null, revision = null;   // opening: the type or page just tapped, until the Mac shows it
     function openPage(i) { opening = {page: i, until: Date.now() + 3000}; type = null; endSearch(); act('page', {n: i}); }
-    function openType(name) { opening = null; type = name; try { localStorage.setItem('type', name); } catch (e) {} endSearch(); }
-    // A type is shown when no page is; pads changed on the Mac or here are read again.
+    function openType(name) {
+      if (name == null) return;
+      opening = {type: name, until: Date.now() + 3000}; type = name; endSearch(); act('type', {name});
+    }
+    // Shows what the Mac shows; pads changed on the Mac or here are read again.
     function chooseType(s) {
-      if (opening && (s.page === opening.page || Date.now() > opening.until)) opening = null;
-      const names = (s.types || []).map(t => t.name), before = type;
-      const lost = type !== null && !names.includes(type);
-      if (lost || (type === null && !opening && (s.hidden || []).includes(s.page))) {
-        const saved = localStorage.getItem('type');
-        type = names.includes(saved) ? saved : names[0] || '';
-      }
+      if (drag || holdTimer) return;   // the pads under a finger stay
+      const theirs = s.type === undefined ? null : s.type, before = type;
+      const there = opening && (opening.type !== undefined ? theirs === opening.type : theirs === null && s.page === opening.page);
+      if (there || (opening && Date.now() > opening.until)) opening = null;
+      if (!opening) type = theirs;
+      if (type !== before && !searchText()) padsView.scrollTop = 0;
       if (filtering() && (type !== before || revision !== s.revision)) setTimeout(() => look(0, true), 0);
       revision = s.revision;
     }
@@ -917,8 +925,7 @@ final class WebRemote {
     // --- Hold a pad and let go: pin, star or delete it.
     let delPad = null;
     const padDel = document.getElementById('padDel');
-    function askDelete(i) {
-      const p = type !== null ? found.pads[i] : last && last.pads[i];
+    function askDelete(p) {
       if (!p) return;
       delPad = {id: p.id};
       document.getElementById('padDelName').textContent = p.name;
@@ -942,7 +949,7 @@ final class WebRemote {
     padsBox.addEventListener('touchstart', e => {
       const pad = e.target.closest('.pad');
       if (!pad || pad.classList.contains('empty') || e.touches.length > 1) return;
-      const t = e.touches[0];
+      const t = e.touches[0], held = (filtering() ? found.pads : last ? last.pads : [])[Number(pad.dataset.i)];   // the Mac may switch while it's held
       holdStart = {x: t.clientX, y: t.clientY};
       clearTimeout(holdTimer);
       holdTimer = setTimeout(() => {
@@ -952,11 +959,11 @@ final class WebRemote {
         ghost.classList.add('ghost');
         ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
         document.body.appendChild(ghost);
-        drag = {from: Number(pad.dataset.i), pad, ghost, dx: holdStart.x - r.left, dy: holdStart.y - r.top, over: null};
+        drag = {from: Number(pad.dataset.i), held, pad, ghost, dx: holdStart.x - r.left, dy: holdStart.y - r.top, over: null};
         pad.classList.add('lifted');
         padsBox.classList.add('dragging');
         if (searchText()) {
-          drag.found = found.pads[drag.from];
+          drag.found = held;
           search.blur();
           showDrop(type !== null ? {type} : {page: last.page});
         }
@@ -1024,9 +1031,9 @@ final class WebRemote {
       if (d.over && e.type === 'touchend') dropFound(d);
       if (last) render(last);
     }
-    function moveTo(from, to) {
-      const args = {from, to};
-      if (type !== null && found.pads[from]) { args.type = type; args.id = found.pads[from].id; }
+    function moveTo(from, to, id) {
+      const args = {from, to, id};
+      if (type !== null) args.type = type;
       act('movePad', args);
     }
     function endDrag(e) {
@@ -1038,10 +1045,10 @@ final class WebRemote {
       d.pad.classList.remove('lifted');
       padsBox.classList.remove('dragging');
       if (d.found) { endFoundDrag(d, e); return; }
-      if (d.over) { d.over.classList.remove('dropover'); moveTo(d.from, Number(d.over.dataset.i)); }
+      if (d.over) { d.over.classList.remove('dropover'); moveTo(d.from, Number(d.over.dataset.i), d.held && d.held.id); }
       else if (last) render(last);
       // Held without moving: the finger's own tap mustn't land on the delete question.
-      if (!d.moved && e.type === 'touchend') { if (e.cancelable) e.preventDefault(); askDelete(d.from); }
+      if (!d.moved && e.type === 'touchend') { if (e.cancelable) e.preventDefault(); askDelete(d.held); }
     }
     document.addEventListener('touchend', endDrag, {passive: false});
     document.addEventListener('touchcancel', endDrag);

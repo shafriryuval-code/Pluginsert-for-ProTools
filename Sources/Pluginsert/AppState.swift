@@ -1320,22 +1320,22 @@ final class AppState: ObservableObject {
     }
 
     private func handleRemote(path: String, query: [String: String]) -> WebRemote.Response {
-        if path == "/icon.png" { return (200, "image/png", WebRemote.iconPNG) }
+        if path == "/icon.png" { return (200, "image/png", WebRemote.icon(purple: config.purpleLook)) }
         guard query["t"] == config.remoteToken else {
             return (403, "text/plain; charset=utf-8", Data("Wrong link. Open the address shown in Pluginsert.".utf8))
         }
         lastRemoteHit = Date()
         switch path {
         case "/":
-            return (200, "text/html; charset=utf-8", Data(WebRemote.page.utf8))
+            return (200, "text/html; charset=utf-8", Data(WebRemote.page(purple: config.purpleLook).utf8))
         case "/state":
             break
         case "/pad":
-            if let i = Int(query["i"] ?? ""), let plugin = slot(page: page, index: i) {
+            if let i = Int(query["i"] ?? ""), let plugin = slot(page: page, index: i), isPad(plugin, query["id"]) {
                 insert(plugin, padIndex: i, asking: true)
             }
         case "/find":
-            // Search or a type on the iPad: its own, the Mac window stays as it is.
+            // Search on the iPad is its own; this only reads the pads of a type or page.
             return (200, "application/json", (try? JSONSerialization.data(withJSONObject: remoteFind(query))) ?? Data("{}".utf8))
         case "/insertFound":
             if let pad = remotePad(query["key"] ?? "") { insert(pad, padIndex: nil, slot: Int(query["slot"] ?? ""), asking: true) }
@@ -1349,7 +1349,7 @@ final class AppState: ObservableObject {
         case "/movePad":
             if let from = Int(query["from"] ?? ""), let to = Int(query["to"] ?? "") {
                 if let type = query["type"] { movePad(inType: type, id: UUID(uuidString: query["id"] ?? ""), from: from, to: to) }
-                else { movePad(from: from, to: to) }
+                else if let pad = slot(page: page, index: from), isPad(pad, query["id"]) { movePad(from: from, to: to) }
             }
         case "/dropPad":
             // A search result dropped on a pad, a type button or a page tab.
@@ -1365,7 +1365,10 @@ final class AppState: ObservableObject {
         case "/deletePad":
             if let id = UUID(uuidString: query["id"] ?? "") { deletePad(id) }
         case "/page":
-            if let n = Int(query["n"] ?? ""), config.pages.indices.contains(n) { page = n }
+            if let n = Int(query["n"] ?? ""), config.pages.indices.contains(n) { page = n; showing = .page }
+        case "/type":
+            // The Mac window and every iPad show the same type or page. Text in the Mac's search field stays.
+            if let type = query["name"], padTypes.contains(type) { showing = .type(type) }
         case "/slot":
             if let i = Int(query["i"] ?? "") { toggleSlot(i) }
         case "/key":
@@ -1418,6 +1421,9 @@ final class AppState: ObservableObject {
         return (200, "application/json", json)
     }
 
+    /// The Mac may have switched pages just before a tap on the iPad: then it isn't that pad any more.
+    private func isPad(_ pad: PluginSlot, _ id: String?) -> Bool { id == nil || id == pad.id.uuidString }
+
     private func remoteState() -> [String: Any] {
         var pads: [Any] = []
         for i in 0..<AppConfig.padsPerPage {
@@ -1439,6 +1445,8 @@ final class AppState: ObservableObject {
         if let sends = config.sendsPage { state["sends"] = ["page": sends, "color": config.sendColour.hex, "edge": config.sendColour.edge.hex, "light": config.sendColour.isLight] as [String: Any] }
         state["hidden"] = config.pages.indices.filter(config.isPluginPage)
         state["revision"] = configRevision
+        state["purple"] = config.purpleLook
+        if case .type(let type) = shown { state["type"] = type }
         state["pads"] = pads
         state["slotCount"] = AppConfig.insertCount
         state["sendsPage"] = isSendsPage
